@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		95C4BCBF50A37A36BFB612FC /* InsulinPauseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFF19E9C4C04D8AAD2917A97 /* InsulinPauseTests.swift */; };
+		F1E205D390A09FC2AC2C5F34 /* InsulinPauseSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF302E7904CAEB38A4A62B51 /* InsulinPauseSection.swift */; };
+		078798578DCCEF8EF2080B47 /* TrioRemoteControl+InsulinPause.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C7F8BD8EEB586BBF2489757 /* TrioRemoteControl+InsulinPause.swift */; };
+		8DE5BAE1700A23ECD170035C /* InsulinPauseManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF261BA300990BD02BD2CB90 /* InsulinPauseManager.swift */; };
+		7BFC072790DD5A481E1078E2 /* InsulinPause.swift in Sources */ = {isa = PBXBuildFile; fileRef = E96B84D3F9D7FEDD7AACA31C /* InsulinPause.swift */; };
 		F4280EF3061F2005CA72236B /* MinuteGlucoseChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B171FD2B21BD341DAD2FCED6 /* MinuteGlucoseChartView.swift */; };
 		76069091C99F8E35DE158772 /* MinuteGlucoseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B63B6C409A54FB4E5641B2C4 /* MinuteGlucoseStore.swift */; };
 		C47CAF36E5B76C463CA8A443 /* MinuteGlucoseExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F310916FA04E838023A0F8F /* MinuteGlucoseExport.swift */; };
@@ -1112,6 +1117,11 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		CFF19E9C4C04D8AAD2917A97 /* InsulinPauseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPauseTests.swift; sourceTree = "<group>"; };
+		DF302E7904CAEB38A4A62B51 /* InsulinPauseSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPauseSection.swift; sourceTree = "<group>"; };
+		4C7F8BD8EEB586BBF2489757 /* TrioRemoteControl+InsulinPause.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrioRemoteControl+InsulinPause.swift; sourceTree = "<group>"; };
+		DF261BA300990BD02BD2CB90 /* InsulinPauseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPauseManager.swift; sourceTree = "<group>"; };
+		E96B84D3F9D7FEDD7AACA31C /* InsulinPause.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPause.swift; sourceTree = "<group>"; };
 		B171FD2B21BD341DAD2FCED6 /* MinuteGlucoseChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinuteGlucoseChartView.swift; sourceTree = "<group>"; };
 		B63B6C409A54FB4E5641B2C4 /* MinuteGlucoseStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinuteGlucoseStore.swift; sourceTree = "<group>"; };
 		4F310916FA04E838023A0F8F /* MinuteGlucoseExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinuteGlucoseExport.swift; sourceTree = "<group>"; };
@@ -3206,6 +3216,7 @@
 				DDDD0FFD2F4E231600F9C645 /* Mocks */,
 				DDDD0FFA2F4E22C000F9C645 /* GlucoseSmoothingTests.swift */,
 				C403B97EA4618CEF59568F32 /* MinuteGlucoseExportTests.swift */,
+				CFF19E9C4C04D8AAD2917A97 /* InsulinPauseTests.swift */,
 				DDDD0FFC2F4E22C000F9C645 /* GlucoseNativeConversionTests.swift */,
 				DDDD10A02F4E22C000F9C645 /* CarbsNativeConversionTests.swift */,
 				DDDD10B02F4E22C000F9C645 /* PumpHistoryNativeConversionTests.swift */,
@@ -4479,6 +4490,9 @@
 				DD32CFA12CC824E1003686D6 /* TrioRemoteControl+Helpers.swift */,
 				DD32CF9F2CC824D3003686D6 /* TrioRemoteControl+APNS.swift */,
 				DD32CF9D2CC824C2003686D6 /* TrioRemoteControl+Override.swift */,
+				4C7F8BD8EEB586BBF2489757 /* TrioRemoteControl+InsulinPause.swift */,
+				DF261BA300990BD02BD2CB90 /* InsulinPauseManager.swift */,
+				E96B84D3F9D7FEDD7AACA31C /* InsulinPause.swift */,
 				DD32CF9B2CC82495003686D6 /* TrioRemoteControl+TempTarget.swift */,
 				DD32CF992CC8246F003686D6 /* TrioRemoteControl+Meal.swift */,
 				DD32CF972CC82460003686D6 /* TrioRemoteControl+Bolus.swift */,
@@ -4613,6 +4627,7 @@
 			children = (
 				DD5DC9F52CF3DA8900AB8703 /* ViewElements */,
 				DDD163172C4C694000CD525A /* AdjustmentsRootView.swift */,
+				DF302E7904CAEB38A4A62B51 /* InsulinPauseSection.swift */,
 				BD793CAD2CE7660C00D669AC /* Overrides */,
 				BD793CAE2CE7661D00D669AC /* TempTargets */,
 			);
@@ -5803,6 +5818,7 @@
 				9702FF92A09C53942F20D7EA /* TargetsEditorRootView.swift in Sources */,
 				1967DFBE29D052C200759F30 /* Icons.swift in Sources */,
 				DDD163182C4C694000CD525A /* AdjustmentsRootView.swift in Sources */,
+				F1E205D390A09FC2AC2C5F34 /* InsulinPauseSection.swift in Sources */,
 				389ECE052601144100D86C4F /* ConcurrentMap.swift in Sources */,
 				110AEDEC2C51A0AE00615CC9 /* ShortcutsConfigDataFlow.swift in Sources */,
 				CE7CA3562A064973004BE681 /* StateIntentRequest.swift in Sources */,
@@ -5834,6 +5850,9 @@
 				BD11C001000000000000C004 /* SensorStatusTagView.swift in Sources */,
 				041D1E995A6AE92E9289DC49 /* TreatmentsDataFlow.swift in Sources */,
 				DD32CF9E2CC824C5003686D6 /* TrioRemoteControl+Override.swift in Sources */,
+				078798578DCCEF8EF2080B47 /* TrioRemoteControl+InsulinPause.swift in Sources */,
+				8DE5BAE1700A23ECD170035C /* InsulinPauseManager.swift in Sources */,
+				7BFC072790DD5A481E1078E2 /* InsulinPause.swift in Sources */,
 				BD249D922D42FC5300412DEB /* GlucoseSectorChart.swift in Sources */,
 				23888883D4EA091C88480FF2 /* TreatmentsProvider.swift in Sources */,
 				38E98A2D25F52DC400C0CED0 /* NSLocking+Extensions.swift in Sources */,
@@ -6009,6 +6028,7 @@
 				782BE9AEFDD94938A6F3EFE9 /* NightscoutImportRoundTripTests.swift in Sources */,
 				DDDD0FFB2F4E22C000F9C645 /* GlucoseSmoothingTests.swift in Sources */,
 				9F19F16A015C8C7BE15B1903 /* MinuteGlucoseExportTests.swift in Sources */,
+				95C4BCBF50A37A36BFB612FC /* InsulinPauseTests.swift in Sources */,
 				DDDD0FFD2F4E22C000F9C645 /* GlucoseNativeConversionTests.swift in Sources */,
 				DDDD10A12F4E22C000F9C645 /* CarbsNativeConversionTests.swift in Sources */,
 				DDDD10B12F4E22C000F9C645 /* PumpHistoryNativeConversionTests.swift in Sources */,
