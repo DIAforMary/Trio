@@ -30,11 +30,13 @@ enum InsulinPause {
     enum Source: String, Codable, Equatable {
         case trio
         case remote
+        case automatic
 
         var label: String {
             switch self {
             case .trio: return String(localized: "in Trio")
             case .remote: return String(localized: "remote")
+            case .automatic: return String(localized: "automatically")
             }
         }
     }
@@ -46,6 +48,8 @@ enum InsulinPause {
         var source: Source
         var failedResumeAttempts: Int = 0
         var lastFailureNotice: Date?
+        /// Why an automatic pause started, e.g. "76 mg/dL, IOB 1.4 U".
+        var reason: String?
 
         func remaining(at now: Date) -> TimeInterval {
             max(0, endDate.timeIntervalSince(now))
@@ -119,3 +123,117 @@ enum InsulinPause {
         }
     }
 }
+
+/// Fork feature (branch `libre-1min-display`): automatic insulin pause.
+///
+/// Starts the insulin pause (30 min) when two Libre 3 minute readings in a
+/// row are below the threshold and Trio's IOB is at least the minimum.
+/// Off by default; can be switched on and off in Trio and from LoopFollow.
+/// Pure rules only, so they can be unit-tested.
+enum AutoInsulinPause {
+    enum Keys {
+        static let settings = "AutoInsulinPause.settings"
+        static let lastPauseEnd = "AutoInsulinPause.lastPauseEnd"
+    }
+
+    struct Settings: Codable, Equatable {
+        var enabled = false
+        var thresholdMgdl = 80
+        var minimumIOB: Decimal = 1
+        var minutes = 30
+
+        static let thresholdRange = 60 ... 100
+        static let minimumIOBRange: ClosedRange<Decimal> = 0.5 ... 3
+    }
+
+    /// No new automatic pause within this time after any pause ended
+    /// (automatic, manual, remote or resumed in the pump settings).
+    static let cooldown: TimeInterval = 30 * 60
+    /// IOB older than this is not trusted (no loop for 15 min).
+    static let maximumIOBAge: TimeInterval = 15 * 60
+    /// Two readings count as "in a row" if at most this far apart, and the
+    /// newest must not be older than this.
+    static let maximumReadingGap: TimeInterval = 150
+
+    struct Reading: Equatable {
+        let id: String
+        let date: Date
+        let mgdl: Int
+    }
+
+    struct Context: Equatable {
+        var settings: Settings
+        var latest: Reading
+        var previous: Reading?
+        var iob: Decimal?
+        var iobDate: Date?
+        var now: Date
+        var pauseRunning: Bool
+        var pumpSuspended: Bool?
+        var lastPauseEnd: Date?
+    }
+
+    enum Decision: Equatable {
+        case start(reason: String)
+        case skip(Skip)
+    }
+
+    enum Skip: Equatable {
+        case disabled
+        case notLow
+        case notConfirmed
+        case readingTooOld
+        case iobUnknownOrStale
+        case iobTooLow
+        case alreadyPaused
+        case pumpSuspended
+        case coolingDown
+    }
+
+    static func decide(_ c: Context) -> Decision {
+        guard c.settings.enabled else { return .skip(.disabled) }
+        guard c.latest.mgdl < c.settings.thresholdMgdl else { return .skip(.notLow) }
+        guard c.now.timeIntervalSince(c.latest.date) <= maximumReadingGap else { return .skip(.readingTooOld) }
+        guard let previous = c.previous,
+              previous.id != c.latest.id,
+              previous.mgdl < c.settings.thresholdMgdl,
+              c.latest.date > previous.date,
+              c.latest.date.timeIntervalSince(previous.date) <= maximumReadingGap
+        else { return .skip(.notConfirmed) }
+        guard !c.pauseRunning else { return .skip(.alreadyPaused) }
+        guard c.pumpSuspended != true else { return .skip(.pumpSuspended) }
+        if let end = c.lastPauseEnd, c.now.timeIntervalSince(end) < cooldown { return .skip(.coolingDown) }
+        guard let iob = c.iob, let iobDate = c.iobDate,
+              abs(c.now.timeIntervalSince(iobDate)) <= maximumIOBAge
+        else { return .skip(.iobUnknownOrStale) }
+        guard iob >= c.settings.minimumIOB else { return .skip(.iobTooLow) }
+        return .start(reason: "\(c.latest.mgdl) mg/dL, IOB \(iobText(iob)) U")
+    }
+
+    static func iobText(_ iob: Decimal) -> String {
+        let value = NSDecimalNumber(decimal: iob).doubleValue
+        return String(format: "%.1f", value)
+    }
+
+    static func clamped(_ settings: Settings) -> Settings {
+        var s = settings
+        s.thresholdMgdl = min(max(s.thresholdMgdl, Settings.thresholdRange.lowerBound), Settings.thresholdRange.upperBound)
+        s.minimumIOB = min(max(s.minimumIOB, Settings.minimumIOBRange.lowerBound), Settings.minimumIOBRange.upperBound)
+        s.minutes = min(max(s.minutes, InsulinPause.minimumMinutes), InsulinPause.maximumMinutes)
+        return s
+    }
+
+    static func loadSettings(from defaults: UserDefaults = .standard) -> Settings {
+        guard let data = defaults.data(forKey: Keys.settings),
+              let settings = try? JSONDecoder().decode(Settings.self, from: data)
+        else { return Settings() }
+        return clamped(settings)
+    }
+
+    static func saveSettings(_ settings: Settings, to defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(clamped(settings)) {
+            defaults.set(data, forKey: Keys.settings)
+        }
+    }
+}
+
