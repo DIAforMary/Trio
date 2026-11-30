@@ -48,6 +48,7 @@ only**:
 | **Chart dots** | Small faded dots for the minute readings behind the normal 5-minute dots on Trio's home screen chart | Off |
 | **Glucose bubble** | Optionally a small line with the newest minute reading, or the minute reading as the big number | Off ("5-minute value only") |
 | **Insulin pause** | Suspends the pump for 15–120 min (Adjustments → Overrides, or remotely from the LoopFollow test branch) and resumes it automatically. See [section 15](#15-insulin-pause) | Not running |
+| **Automatic insulin pause** | 30-min insulin pause when two minute readings in a row are below 80 mg/dL and IOB ≥ 1 U. Switchable in Trio and from LoopFollow. See [15.5](#155-automatic-insulin-pause) | Off |
 
 The algorithm, the bolus calculator, alarms, statistics, Apple Watch, Live Activity,
 HealthKit, Tidepool and Trio's own Nightscout upload **keep using only the 5-minute
@@ -232,6 +233,7 @@ contact image, Shortcuts, HealthKit, Tidepool and Trio's own Nightscout upload.
 | `APS/DeviceDataManager.swift` | 1 line at the start of `heartbeat(date:)`: `InsulinPauseManager.heartbeat(…)` | Checks whether an insulin pause has to end; the heartbeat itself is unchanged |
 | `Models/CommandPayload.swift`, `Services/RemoteControl/TrioRemoteControl.swift` | 2 remote command types (`insulin_pause`, `cancel_insulin_pause`) | Remote insulin pause from LoopFollow |
 | `Modules/Adjustments/View/AdjustmentsRootView.swift` | 1 line: "Insulin Pause" section above the overrides | Insulin pause UI |
+| `Services/Network/Nightscout/MinuteGlucoseExporter.swift` (fork file) | 1 call per live minute reading: `InsulinPauseManager.minuteReading(…)` | Automatic insulin pause |
 | `Trio.xcodeproj/project.pbxproj` | Registers the new files | Build only |
 
 New files: `MinuteGlucoseExport.swift`, `MinuteGlucoseExporter.swift`,
@@ -540,6 +542,8 @@ the branch stores no credentials of its own.
 | 11 Nov 2026 | `0be80af` | Detailed documentation |
 | 12 Nov 2026 | `ee1f700` | Bubble "Small line": smaller 5-minute value, two larger minute lines |
 | 12 Nov 2026 | `4b35360` | Bubble mode "Minute value with 5-min footnote" replaces "Small line" |
+| 30 Nov 2026 | `19461c9` | Automatic insulin pause (15.5), remote on/off command, `AutoInsulinPauseTests` |
+| 30 Nov 2026 | `4514b34` | Fix: project file entry for `TrioRemoteControl+InsulinPause.swift` quoted (Xcode could not open the project) |
 | 30 Nov 2026 | `36e489f`, `c8786f5` | Insulin pause (section 15), remote commands for LoopFollow, 2-min grace period for stale pump status, `InsulinPauseTests` |
 | 12 Nov 2026 | `da16ef5` | Minute entries marked with `device: "Trio-LibreLoop-1min"` (for the LoopFollow test branch); TestFlight build 69 |
 
@@ -603,8 +607,54 @@ long-acting insulin, so a long stop raises the risk of ketones.
 | `Services/RemoteControl/InsulinPauseManager.swift` | Pump suspend/resume, checks, timer, notifications, Nightscout notes |
 | `Services/RemoteControl/TrioRemoteControl+InsulinPause.swift` | Remote commands from LoopFollow |
 | `Modules/Adjustments/View/InsulinPauseSection.swift` | UI |
-| `TrioTests/InsulinPauseTests.swift` | 11 tests |
+| `TrioTests/InsulinPauseTests.swift` | `InsulinPauseTests` (11) and `AutoInsulinPauseTests` (11) |
 
 Stored: UserDefaults `InsulinPause.state` (start, end, source, failed resume attempts).
 No database change.
+
+### 15.5 Automatic insulin pause
+
+**Off by default.** Adjustments → Overrides → **"Automatic Insulin Pause"**.
+
+| Setting | Default | Range |
+|---|---|---|
+| Automatic insulin pause | Off | On/Off (also from LoopFollow) |
+| Minute reading below | 80 mg/dL | 60–100 mg/dL, steps of 5 |
+| and IOB at least | 1.0 U | 0.5–3 U, steps of 0.5 |
+| Pause | 30 min | fixed |
+
+**Rule (all must be true):**
+
+1. The newest **live** Libre 3 minute reading is **below the limit**, and so is the reading
+   before it (two in a row, ≤ 150 s apart; the newest ≤ 150 s old). One noisy reading or a
+   short compression low does not trigger it.
+2. **IOB ≥ the minimum**, taken from the last loop result (`monitor/iob.json`); if that is
+   older than 15 min or missing, nothing happens.
+3. No insulin pause is running and the pump is not suspended.
+4. No pause ended in the last **30 min** (automatic, manual, remote, or resumed in the pump
+   settings). So cancelling an automatic pause does not make it start again right away.
+
+Then the normal insulin pause starts for 30 min (section 15.2/15.3: automatic resume,
+failure alarm, notes). Notification: **"Insulin paused automatically – 76 mg/dL, IOB 1.4 U.
+No insulin until 22:58. Treat the low as usual."** Nightscout note with the same reason.
+In Trio the running pause shows "Started automatically" and the reason.
+
+**Stopping it:**
+
+| What | Trio | LoopFollow (test branch) |
+|---|---|---|
+| End a running (automatic) pause | "Resume insulin now" | Remote → Insulin Pause → "Resume Insulin Now" |
+| Switch the automatic pause off | Toggle off | Remote → Insulin Pause → "Turn Automatic Pause Off" (Trio confirms "Automatic insulin pause OFF") |
+| Switch it on again | Toggle on | "Turn Automatic Pause On" |
+
+Switching off does not end a pause that is already running; use "Resume" for that.
+
+**Limits:** needs Libre 3 / 3+ through LibreLoop (minute readings). A pause only stops further
+insulin; insulin on board keeps working, so lows must still be treated with carbs. Trio's
+algorithm already sets 0 U/h when it predicts a low; the automatic pause adds a guaranteed
+full stop (no bolus either) based on the minute value. Agree on the limits with the diabetes
+team.
+
+Stored: UserDefaults `AutoInsulinPause.settings`, `AutoInsulinPause.lastPauseEnd`. Remote
+command: `set_auto_insulin_pause` with `enabled` (true/false).
 
