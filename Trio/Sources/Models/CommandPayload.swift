@@ -117,6 +117,11 @@ struct CommandPayload: Decodable, Sendable {
             }
         case .cancelOverride:
             description += "Cancel Override command."
+        case .insulinPause:
+            let durationDesc = duration != nil ? "\(duration!) minutes" : "unknown duration"
+            description += "Insulin Pause: \(durationDesc)."
+        case .cancelInsulinPause:
+            description += "Cancel Insulin Pause command."
         case .switchProfile:
             description += "Switch Profile command."
         case .saveProfile:
@@ -146,6 +151,9 @@ extension TrioRemoteControl {
         case meal
         case startOverride = "start_override"
         case cancelOverride = "cancel_override"
+        // Fork (libre-1min-display): sent by the LoopFollow test branch
+        case insulinPause = "insulin_pause"
+        case cancelInsulinPause = "cancel_insulin_pause"
         case deleteMeal = "delete_meal"
         case editMeal = "edit_meal"
         case switchProfile = "switch_profile"
@@ -177,6 +185,10 @@ extension TrioRemoteControl {
                 return "Start Override"
             case .cancelOverride:
                 return "Cancel Override"
+            case .insulinPause:
+                return "Insulin Pause"
+            case .cancelInsulinPause:
+                return "Cancel Insulin Pause"
             case .deleteMeal:
                 return "Delete Meal"
             case .editMeal:

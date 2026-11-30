@@ -289,6 +289,9 @@ final class BaseDeviceDataManager: DeviceDataManager, Injectable {
     }
 
     func heartbeat(date: Date) {
+        // Fork (libre-1min-display): end a timed insulin pause on time.
+        InsulinPauseManager.heartbeat(now: date, pumpManager: pumpManager)
+
         guard pumpUpdateCancellable == nil else {
             debug(.pump, "Pump update skipped: one is already running")
             return
