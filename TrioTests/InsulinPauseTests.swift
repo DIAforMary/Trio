@@ -53,8 +53,14 @@ import Testing
 
     @Test("Pump delivers again before the end: forget the pause") func resumedElsewhere() {
         let running = state()
-        #expect(InsulinPause.nextAction(state: running, now: start.addingTimeInterval(60), pumpSuspended: false) == .forget)
+        #expect(InsulinPause.nextAction(state: running, now: start.addingTimeInterval(120), pumpSuspended: false) == .forget)
         #expect(InsulinPause.nextAction(state: running, now: start.addingTimeInterval(1800), pumpSuspended: false) == .forget)
+    }
+
+    @Test("Stale pump status right after the suspend is ignored for 2 min") func gracePeriod() {
+        let running = state()
+        #expect(InsulinPause.nextAction(state: running, now: start.addingTimeInterval(5), pumpSuspended: false) == .none)
+        #expect(InsulinPause.nextAction(state: running, now: start.addingTimeInterval(119), pumpSuspended: false) == .none)
     }
 
     @Test("Pump in transition (suspending/resuming): wait") func transition() {
