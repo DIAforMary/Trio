@@ -60,7 +60,7 @@ import UserNotifications
 
     private init() {
         state = InsulinPause.loadState()
-        activeObserver = NotificationCenter.default.addObserver(
+        activeObserver = Foundation.NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil,
             queue: .main
