@@ -16,6 +16,10 @@ enum InsulinPause {
     static let minimumMinutes = 5
     static let maximumMinutes = 120
 
+    /// Right after the suspend, the pump status may still show "delivering"
+    /// for a moment. During this time that is not taken as "resumed elsewhere".
+    static let statusGracePeriod: TimeInterval = 2 * 60
+
     /// How often a failed automatic resume is reported again.
     static let failureNoticeInterval: TimeInterval = 5 * 60
 
@@ -79,7 +83,7 @@ enum InsulinPause {
         if now >= state.endDate {
             return pumpSuspended == false ? .forget : .resume
         }
-        if pumpSuspended == false {
+        if pumpSuspended == false, now.timeIntervalSince(state.startDate) >= statusGracePeriod {
             return .forget
         }
         return .none
