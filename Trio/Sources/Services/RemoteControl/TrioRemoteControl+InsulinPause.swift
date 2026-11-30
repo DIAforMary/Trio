@@ -24,6 +24,24 @@ extension TrioRemoteControl {
         }
     }
 
+    /// Switches the automatic insulin pause on or off. A running pause is not
+    /// touched (use cancel_insulin_pause for that).
+    @MainActor func handleSetAutoInsulinPauseCommand(_ payload: CommandPayload) async {
+        guard let enabled = payload.enabled else {
+            await logError("Command rejected: on/off value is missing.", payload: payload)
+            return
+        }
+        await InsulinPauseManager.shared.setAutoEnabled(enabled, source: .remote)
+        let settings = InsulinPauseManager.shared.autoSettings
+        await logSuccess(
+            "Remote command processed successfully. \(payload.humanReadableDescription())",
+            payload: payload,
+            customNotificationMessage: enabled
+                ? "Automatic insulin pause ON (below \(settings.thresholdMgdl) mg/dL, IOB ≥ \(AutoInsulinPause.iobText(settings.minimumIOB)) U)"
+                : "Automatic insulin pause OFF"
+        )
+    }
+
     @MainActor func handleCancelInsulinPauseCommand(_ payload: CommandPayload) async {
         do {
             try await InsulinPauseManager.shared.resumeNow(source: .remote)

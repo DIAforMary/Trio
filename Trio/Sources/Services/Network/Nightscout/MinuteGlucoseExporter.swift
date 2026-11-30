@@ -404,6 +404,9 @@ extension MinuteGlucoseExporter: LibreLoopStateObserver {
             MinuteGlucoseReading(id: identifier, date: sample.date, mgdl: Int(sample.valueMgDL))
         )
 
+        // Automatic insulin pause (off unless switched on): checks this reading.
+        InsulinPauseManager.minuteReading(id: identifier, date: sample.date, mgdl: Int(sample.valueMgDL))
+
         guard isEnabled else { return }
 
         // Trio uploads the readings LibreLoop forwards to it (about every

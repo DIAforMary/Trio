@@ -20,6 +20,8 @@ struct CommandPayload: Decodable, Sendable {
     var fat: Int?
     var overrideName: String?
     var scheduledTime: TimeInterval?
+    /// Fork (libre-1min-display): on/off for `set_auto_insulin_pause`.
+    var enabled: Bool?
     var returnNotification: ReturnNotificationInfo?
 
     struct ReturnNotificationInfo: Decodable, Sendable {
@@ -49,6 +51,7 @@ struct CommandPayload: Decodable, Sendable {
         case protein
         case fat
         case overrideName
+        case enabled
         case commandType = "command_type"
         case bolusAmount = "bolus_amount"
         case scheduledTime = "scheduled_time"
@@ -93,6 +96,8 @@ struct CommandPayload: Decodable, Sendable {
             description += "Insulin Pause: \(durationDesc)."
         case .cancelInsulinPause:
             description += "Cancel Insulin Pause command."
+        case .setAutoInsulinPause:
+            description += "Automatic Insulin Pause: \(enabled.map { $0 ? "on" : "off" } ?? "unknown")."
         }
 
         if let scheduledTime = scheduledTime {
@@ -119,6 +124,7 @@ extension TrioRemoteControl {
         // Fork (libre-1min-display): sent by the LoopFollow test branch
         case insulinPause = "insulin_pause"
         case cancelInsulinPause = "cancel_insulin_pause"
+        case setAutoInsulinPause = "set_auto_insulin_pause"
 
         var description: String {
             switch self {
@@ -138,6 +144,8 @@ extension TrioRemoteControl {
                 return "Insulin Pause"
             case .cancelInsulinPause:
                 return "Cancel Insulin Pause"
+            case .setAutoInsulinPause:
+                return "Automatic Insulin Pause"
             }
         }
     }

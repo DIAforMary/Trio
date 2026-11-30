@@ -86,6 +86,8 @@ class TrioRemoteControl: Injectable {
             await handleInsulinPauseCommand(commandPayload)
         case .cancelInsulinPause:
             await handleCancelInsulinPauseCommand(commandPayload)
+        case .setAutoInsulinPause:
+            await handleSetAutoInsulinPauseCommand(commandPayload)
         }
     }
 }

@@ -11,6 +11,11 @@ struct InsulinPauseSection: View {
     @State private var actionError: String?
 
     var body: some View {
+        pauseSection
+        automaticSection
+    }
+
+    private var pauseSection: some View {
         Section {
             if let state = manager.state {
                 activeContent(state)
@@ -71,6 +76,11 @@ struct InsulinPauseSection: View {
                     Text("Started \(state.source.label) at \(InsulinPause.timeText(state.startDate))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if let reason = state.reason {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
@@ -95,6 +105,78 @@ struct InsulinPauseSection: View {
                 .foregroundStyle(.orange)
         }
         .disabled(manager.isBusy)
+    }
+
+    // MARK: - Automatic insulin pause
+
+    private var autoEnabled: Binding<Bool> {
+        Binding(
+            get: { manager.autoSettings.enabled },
+            set: { value in Task { @MainActor in await manager.setAutoEnabled(value, source: .trio) } }
+        )
+    }
+
+    private var autoThreshold: Binding<Int> {
+        Binding(
+            get: { manager.autoSettings.thresholdMgdl },
+            set: { value in
+                var settings = manager.autoSettings
+                settings.thresholdMgdl = value
+                Task { @MainActor in await manager.updateAutoSettings(settings, source: .trio) }
+            }
+        )
+    }
+
+    private var autoMinimumIOB: Binding<Double> {
+        Binding(
+            get: { NSDecimalNumber(decimal: manager.autoSettings.minimumIOB).doubleValue },
+            set: { value in
+                var settings = manager.autoSettings
+                settings.minimumIOB = Decimal((value * 10).rounded() / 10)
+                Task { @MainActor in await manager.updateAutoSettings(settings, source: .trio) }
+            }
+        )
+    }
+
+    private var automaticSection: some View {
+        Section {
+            Toggle("Automatic insulin pause", isOn: autoEnabled)
+            if manager.autoSettings.enabled {
+                Stepper(
+                    value: autoThreshold,
+                    in: AutoInsulinPause.Settings.thresholdRange,
+                    step: 5
+                ) {
+                    HStack {
+                        Text("Minute reading below")
+                        Spacer()
+                        Text("\(manager.autoSettings.thresholdMgdl) mg/dL").foregroundStyle(.secondary)
+                    }
+                }
+                Stepper(
+                    value: autoMinimumIOB,
+                    in: 0.5 ... 3,
+                    step: 0.5
+                ) {
+                    HStack {
+                        Text("and IOB at least")
+                        Spacer()
+                        Text("\(AutoInsulinPause.iobText(manager.autoSettings.minimumIOB)) U").foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    Text("Pause")
+                    Spacer()
+                    Text("\(manager.autoSettings.minutes) min").foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("Automatic Insulin Pause")
+        } footer: {
+            Text(
+                "Needs Libre 3 minute readings. Starts the insulin pause when two minute readings in a row are below the limit and IOB (from the last loop, max. 15 min old) is at least the set amount. Not again within 30 min after a pause ended. Can also be switched on/off and cancelled from LoopFollow. A pause only stops further insulin: treat lows as usual."
+            )
+        }
     }
 
     private func start() {
