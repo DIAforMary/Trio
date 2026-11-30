@@ -1119,7 +1119,7 @@
 /* Begin PBXFileReference section */
 		CFF19E9C4C04D8AAD2917A97 /* InsulinPauseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPauseTests.swift; sourceTree = "<group>"; };
 		DF302E7904CAEB38A4A62B51 /* InsulinPauseSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPauseSection.swift; sourceTree = "<group>"; };
-		4C7F8BD8EEB586BBF2489757 /* TrioRemoteControl+InsulinPause.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrioRemoteControl+InsulinPause.swift; sourceTree = "<group>"; };
+		4C7F8BD8EEB586BBF2489757 /* TrioRemoteControl+InsulinPause.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrioRemoteControl+InsulinPause.swift"; sourceTree = "<group>"; };
 		DF261BA300990BD02BD2CB90 /* InsulinPauseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPauseManager.swift; sourceTree = "<group>"; };
 		E96B84D3F9D7FEDD7AACA31C /* InsulinPause.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPause.swift; sourceTree = "<group>"; };
 		B171FD2B21BD341DAD2FCED6 /* MinuteGlucoseChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinuteGlucoseChartView.swift; sourceTree = "<group>"; };
