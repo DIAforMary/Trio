@@ -93,11 +93,11 @@ struct CommandPayload: Decodable, Sendable {
             description += "Cancel Override command."
         case .insulinPause:
             let durationDesc = duration != nil ? "\(duration!) minutes" : "unknown duration"
-            description += "Insulin Pause: \(durationDesc)."
+            description += "Insulin Suspend: \(durationDesc)."
         case .cancelInsulinPause:
-            description += "Cancel Insulin Pause command."
+            description += "Cancel Insulin Suspend command."
         case .setAutoInsulinPause:
-            description += "Automatic Insulin Pause: \(enabled.map { $0 ? "on" : "off" } ?? "unknown")."
+            description += "Automatic Insulin Suspend: \(enabled.map { $0 ? "on" : "off" } ?? "unknown")."
         }
 
         if let scheduledTime = scheduledTime {
@@ -141,11 +141,11 @@ extension TrioRemoteControl {
             case .cancelOverride:
                 return "Cancel Override"
             case .insulinPause:
-                return "Insulin Pause"
+                return "Insulin Suspend"
             case .cancelInsulinPause:
-                return "Cancel Insulin Pause"
+                return "Cancel Insulin Suspend"
             case .setAutoInsulinPause:
-                return "Automatic Insulin Pause"
+                return "Automatic Insulin Suspend"
             }
         }
     }

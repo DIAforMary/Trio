@@ -1,17 +1,22 @@
 import Foundation
 
-/// Fork feature (branch `libre-1min-display`): "Insulin pause".
+/// Fork feature (branch `libre-1min-display`): "Insulin suspend".
 ///
-/// Suspends the pump for a chosen time (max. 2 h) and resumes it
-/// automatically. This file holds the rules only (no pump access), so they
-/// can be unit-tested. The pump commands live in `InsulinPauseManager`.
+/// Suspends the pump and resumes it automatically:
+/// - manual (Trio or LoopFollow): after a chosen time (max. 2 h),
+/// - automatic: as soon as glucose is back at ≥ 70 mg/dL (no fixed time), or
+///   after 30 min without any glucose reading (safety fallback).
+/// This file holds the rules only (no pump access), so they can be
+/// unit-tested. The pump commands live in `InsulinPauseManager`.
+/// (Internal type names still say "pause"; everything the user sees says
+/// "insulin suspend".)
 ///
 /// Nothing here changes the algorithm: a suspended pump delivers nothing
 /// (no basal, no SMB, no bolus), Trio already skips enacting doses while the
 /// pump is suspended, and the suspend/resume events go into pump history,
 /// so IOB stays correct.
 enum InsulinPause {
-    /// Durations offered in Trio and LoopFollow.
+    /// Durations offered in Trio and LoopFollow for a manual suspend.
     static let offeredMinutes = [15, 30, 45, 60, 90, 120]
     static let minimumMinutes = 5
     static let maximumMinutes = 120
@@ -22,6 +27,11 @@ enum InsulinPause {
 
     /// How often a failed automatic resume is reported again.
     static let failureNoticeInterval: TimeInterval = 5 * 60
+
+    /// Automatic suspend without glucose readings: notification after 10 min,
+    /// resume insulin after 30 min.
+    static let noReadingsWarning: TimeInterval = 10 * 60
+    static let noReadingsResume: TimeInterval = 30 * 60
 
     enum Keys {
         static let state = "InsulinPause.state"
@@ -41,28 +51,51 @@ enum InsulinPause {
         }
     }
 
-    /// A running insulin pause. Stored in UserDefaults so it survives an app restart.
+    /// A running insulin suspend. Stored in UserDefaults so it survives an app restart.
     struct State: Codable, Equatable {
         var startDate: Date
-        var endDate: Date
+        /// Manual suspend: fixed end. Automatic suspend: `nil` (ends by glucose).
+        var endDate: Date?
         var source: Source
         var failedResumeAttempts: Int = 0
         var lastFailureNotice: Date?
-        /// Why an automatic pause started, e.g. "76 mg/dL, IOB 1.4 U".
+        /// Why an automatic suspend started, e.g. "76 mg/dL, IOB 1.4 U".
         var reason: String?
+        /// Automatic suspend: resume when a reading at or above this arrives.
+        var resumeAtMgdl: Int?
+        /// Automatic suspend: newest glucose reading since the start.
+        var lastReadingDate: Date?
+        var lastReadingMgdl: Int?
 
-        func remaining(at now: Date) -> TimeInterval {
-            max(0, endDate.timeIntervalSince(now))
+        var isAutomatic: Bool { resumeAtMgdl != nil }
+
+        /// Remaining time of a manual suspend; `nil` for an automatic one.
+        func remaining(at now: Date) -> TimeInterval? {
+            endDate.map { max(0, $0.timeIntervalSince(now)) }
         }
+
+        /// Time since the newest reading (or since the start, if none yet).
+        func timeWithoutReadings(at now: Date) -> TimeInterval {
+            now.timeIntervalSince(lastReadingDate ?? startDate)
+        }
+    }
+
+    enum ResumeReason: Equatable {
+        /// Manual suspend: the chosen time is up.
+        case timeUp
+        /// Automatic suspend: glucose is back at or above the resume value.
+        case glucoseRecovered(Int)
+        /// Automatic suspend: no glucose reading for 30 min.
+        case noReadings
     }
 
     enum Action: Equatable {
         /// Nothing to do.
         case none
-        /// The pause time is up (or a previous resume failed): resume the pump.
-        case resume
-        /// The pump is delivering again although the pause has not ended,
-        /// e.g. resumed in the pump settings: forget the pause.
+        /// Resume the pump (also retried after a failed resume).
+        case resume(ResumeReason)
+        /// The pump is delivering again although the suspend has not ended,
+        /// e.g. resumed in the pump settings: forget the suspend.
         case forget
     }
 
@@ -84,13 +117,24 @@ enum InsulinPause {
     ///   `nil` unknown or in transition (suspending/resuming): then wait.
     static func nextAction(state: State?, now: Date, pumpSuspended: Bool?) -> Action {
         guard let state else { return .none }
-        if now >= state.endDate {
-            return pumpSuspended == false ? .forget : .resume
+        if let end = state.endDate, now >= end {
+            return pumpSuspended == false ? .forget : .resume(.timeUp)
         }
         if pumpSuspended == false, now.timeIntervalSince(state.startDate) >= statusGracePeriod {
             return .forget
         }
+        if state.isAutomatic, state.timeWithoutReadings(at: now) >= noReadingsResume {
+            return .resume(.noReadings)
+        }
         return .none
+    }
+
+    /// Automatic suspend: a new reading at or above the resume value ends it.
+    static func glucoseAction(state: State?, readingDate: Date, mgdl: Int) -> Action {
+        guard let state, let resumeAt = state.resumeAtMgdl,
+              readingDate > state.startDate, mgdl >= resumeAt
+        else { return .none }
+        return .resume(.glucoseRecovered(mgdl))
     }
 
     /// A failed automatic resume is reported right away, then every 5 minutes.
@@ -124,36 +168,42 @@ enum InsulinPause {
     }
 }
 
-/// Fork feature (branch `libre-1min-display`): automatic insulin pause.
+/// Fork feature (branch `libre-1min-display`): automatic insulin suspend.
 ///
-/// Starts the insulin pause (30 min) when two Libre 3 minute readings in a
-/// row are below the threshold and Trio's IOB is at least the minimum.
-/// Off by default; can be switched on and off in Trio and from LoopFollow.
-/// Pure rules only, so they can be unit-tested.
+/// Starts an insulin suspend when two Libre 3 minute readings in a row are
+/// below the threshold and Trio's IOB is at least the minimum. It has no
+/// fixed duration: it ends when glucose is back at ≥ 70 mg/dL (or after 30 min
+/// without readings). After it ended (or was cancelled), a new automatic
+/// suspend is only possible once glucose has been at or above the threshold
+/// again ("re-arm"). Off by default; can be switched on and off in Trio and
+/// from LoopFollow. Pure rules only, so they can be unit-tested.
 enum AutoInsulinPause {
     enum Keys {
         static let settings = "AutoInsulinPause.settings"
-        static let lastPauseEnd = "AutoInsulinPause.lastPauseEnd"
+        static let armed = "AutoInsulinPause.armed"
     }
 
     struct Settings: Codable, Equatable {
         var enabled = false
         var thresholdMgdl = 80
         var minimumIOB: Decimal = 1
-        var minutes = 30
 
         static let thresholdRange = 60 ... 100
         static let minimumIOBRange: ClosedRange<Decimal> = 0.5 ... 3
     }
 
-    /// No new automatic pause within this time after any pause ended
-    /// (automatic, manual, remote or resumed in the pump settings).
-    static let cooldown: TimeInterval = 30 * 60
+    /// An automatic suspend ends when a reading at or above this arrives.
+    static let resumeMgdl = 70
     /// IOB older than this is not trusted (no loop for 15 min).
     static let maximumIOBAge: TimeInterval = 15 * 60
     /// Two readings count as "in a row" if at most this far apart, and the
     /// newest must not be older than this.
     static let maximumReadingGap: TimeInterval = 150
+
+    /// Nightscout notes that LoopFollow uses to draw the red
+    /// "Automatic insulin suspend" bar. Keep in sync with LoopFollow.
+    static let startNotePrefix = "Automatic insulin suspend started"
+    static let endNotePrefix = "Automatic insulin suspend ended"
 
     struct Reading: Equatable {
         let id: String
@@ -170,7 +220,9 @@ enum AutoInsulinPause {
         var now: Date
         var pauseRunning: Bool
         var pumpSuspended: Bool?
-        var lastPauseEnd: Date?
+        /// `false` after an automatic suspend ended, until glucose was at or
+        /// above the threshold again.
+        var armed: Bool
     }
 
     enum Decision: Equatable {
@@ -187,7 +239,7 @@ enum AutoInsulinPause {
         case iobTooLow
         case alreadyPaused
         case pumpSuspended
-        case coolingDown
+        case notRearmed
     }
 
     static func decide(_ c: Context) -> Decision {
@@ -202,12 +254,17 @@ enum AutoInsulinPause {
         else { return .skip(.notConfirmed) }
         guard !c.pauseRunning else { return .skip(.alreadyPaused) }
         guard c.pumpSuspended != true else { return .skip(.pumpSuspended) }
-        if let end = c.lastPauseEnd, c.now.timeIntervalSince(end) < cooldown { return .skip(.coolingDown) }
+        guard c.armed else { return .skip(.notRearmed) }
         guard let iob = c.iob, let iobDate = c.iobDate,
               abs(c.now.timeIntervalSince(iobDate)) <= maximumIOBAge
         else { return .skip(.iobUnknownOrStale) }
         guard iob >= c.settings.minimumIOB else { return .skip(.iobTooLow) }
         return .start(reason: "\(c.latest.mgdl) mg/dL, IOB \(iobText(iob)) U")
+    }
+
+    /// Re-arms once a reading is at or above the threshold.
+    static func armed(current: Bool, readingMgdl: Int, settings: Settings) -> Bool {
+        current || readingMgdl >= settings.thresholdMgdl
     }
 
     static func iobText(_ iob: Decimal) -> String {
@@ -219,7 +276,6 @@ enum AutoInsulinPause {
         var s = settings
         s.thresholdMgdl = min(max(s.thresholdMgdl, Settings.thresholdRange.lowerBound), Settings.thresholdRange.upperBound)
         s.minimumIOB = min(max(s.minimumIOB, Settings.minimumIOBRange.lowerBound), Settings.minimumIOBRange.upperBound)
-        s.minutes = min(max(s.minutes, InsulinPause.minimumMinutes), InsulinPause.maximumMinutes)
         return s
     }
 
@@ -234,6 +290,16 @@ enum AutoInsulinPause {
         if let data = try? JSONEncoder().encode(clamped(settings)) {
             defaults.set(data, forKey: Keys.settings)
         }
+    }
+
+    /// Armed unless an automatic suspend ended and glucose has not been at
+    /// or above the threshold since.
+    static func loadArmed(from defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: Keys.armed) as? Bool ?? true
+    }
+
+    static func saveArmed(_ armed: Bool, to defaults: UserDefaults = .standard) {
+        defaults.set(armed, forKey: Keys.armed)
     }
 }
 

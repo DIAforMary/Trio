@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Fork feature (branch `libre-1min-display`): "Insulin Pause" section at the
+/// Fork feature (branch `libre-1min-display`): "Insulin Suspend" section at the
 /// top of Adjustments → Overrides. Suspends the pump for 15 … 120 minutes and
-/// resumes it automatically.
+/// resumes it automatically; plus the automatic insulin suspend settings.
 struct InsulinPauseSection: View {
     @ObservedObject private var manager = InsulinPauseManager.shared
     @State private var minutes = 30
@@ -34,14 +34,14 @@ struct InsulinPauseSection: View {
                     .foregroundStyle(.red)
             }
         } header: {
-            Text("Insulin Pause")
+            Text("Insulin Suspend")
         } footer: {
             Text(
                 "Suspends the pump: no basal, no SMB, no bolus. Trio resumes automatically after the chosen time (max. 2 h) and notifies you. Resuming needs the pump in Bluetooth range."
             )
         }
-        .alert("Pause insulin for \(minutes) min?", isPresented: $showStartConfirmation) {
-            Button("Pause insulin", role: .destructive) { start() }
+        .alert("Suspend insulin for \(minutes) min?", isPresented: $showStartConfirmation) {
+            Button("Insulin suspend", role: .destructive) { start() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(
@@ -59,12 +59,21 @@ struct InsulinPauseSection: View {
             HStack(spacing: 12) {
                 Image(systemName: "pause.circle.fill")
                     .font(.title)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(state.isAutomatic ? .red : .orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Insulin paused").bold()
-                    if state.remaining(at: context.date) > 0 {
+                    Text(state.isAutomatic ? "Automatic insulin suspend" : "Insulin suspended").bold()
+                    if let resumeAt = state.resumeAtMgdl {
+                        Text("Until glucose ≥ \(resumeAt) mg/dL")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if let mgdl = state.lastReadingMgdl, let date = state.lastReadingDate {
+                            Text("Last reading \(mgdl) mg/dL at \(InsulinPause.timeText(date))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let endDate = state.endDate, let remaining = state.remaining(at: context.date), remaining > 0 {
                         Text(
-                            "Resumes at \(InsulinPause.timeText(state.endDate)) · in \(InsulinPause.remainingText(state.remaining(at: context.date)))"
+                            "Resumes at \(InsulinPause.timeText(endDate)) · in \(InsulinPause.remainingText(remaining))"
                         )
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -101,13 +110,13 @@ struct InsulinPauseSection: View {
         Button {
             showStartConfirmation = true
         } label: {
-            Label("Pause insulin", systemImage: "pause.circle")
+            Label("Insulin suspend", systemImage: "pause.circle")
                 .foregroundStyle(.orange)
         }
         .disabled(manager.isBusy)
     }
 
-    // MARK: - Automatic insulin pause
+    // MARK: - Automatic insulin suspend
 
     private var autoEnabled: Binding<Bool> {
         Binding(
@@ -140,7 +149,7 @@ struct InsulinPauseSection: View {
 
     private var automaticSection: some View {
         Section {
-            Toggle("Automatic insulin pause", isOn: autoEnabled)
+            Toggle("Automatic insulin suspend", isOn: autoEnabled)
             if manager.autoSettings.enabled {
                 Stepper(
                     value: autoThreshold,
@@ -165,16 +174,23 @@ struct InsulinPauseSection: View {
                     }
                 }
                 HStack {
-                    Text("Pause")
+                    Text("Ends at")
                     Spacer()
-                    Text("\(manager.autoSettings.minutes) min").foregroundStyle(.secondary)
+                    Text("≥ \(AutoInsulinPause.resumeMgdl) mg/dL").foregroundStyle(.secondary)
+                }
+                if !manager.autoArmed, manager.state?.isAutomatic != true {
+                    Text(
+                        "Waiting for glucose ≥ \(manager.autoSettings.thresholdMgdl) mg/dL before it can start again."
+                    )
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 }
             }
         } header: {
-            Text("Automatic Insulin Pause")
+            Text("Automatic Insulin Suspend")
         } footer: {
             Text(
-                "Needs Libre 3 minute readings. Starts the insulin pause when two minute readings in a row are below the limit and IOB (from the last loop, max. 15 min old) is at least the set amount. Not again within 30 min after a pause ended. Can also be switched on/off and cancelled from LoopFollow. A pause only stops further insulin: treat lows as usual."
+                "Needs Libre 3 minute readings. Starts the insulin suspend when two minute readings in a row are below the limit and IOB (from the last loop, max. 15 min old) is at least the set amount. No fixed time: insulin resumes as soon as a reading is ≥ \(AutoInsulinPause.resumeMgdl) mg/dL, or after 30 min without readings. After that it only starts again once glucose has been at or above the limit. Shown as a red bar on the home screen and in LoopFollow. Can also be switched on/off and cancelled from LoopFollow. A suspend only stops further insulin: treat lows as usual."
             )
         }
     }

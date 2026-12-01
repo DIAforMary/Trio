@@ -815,7 +815,8 @@ extension Home.RootView {
                 if let progress = state.bolusProgress {
                     bolusView(progress)
                 } else {
-                    adjustmentView()
+                    // Fork (libre-1min-display): red panel while an automatic insulin suspend runs.
+                    AutoInsulinSuspendBanner { adjustmentView() }
                 }
             }
             .frame(height: HomeLayout.bottomPanelHeight)
