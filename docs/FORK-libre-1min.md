@@ -28,7 +28,7 @@ Fork: **DIAforMary/Trio** · Test branch: **`libre-1min-display`** · Base: **ni
 12. [Limits and differences to the maintainers' proposal](#12-limits-and-differences-to-the-maintainers-proposal)
 13. [Technical reference](#13-technical-reference)
 14. [Change history](#14-change-history)
-15. [Insulin pause](#15-insulin-pause)
+15. [Insulin suspend](#15-insulin-suspend)
 
 ---
 
@@ -47,8 +47,8 @@ only**:
 | **Upload to main Nightscout** (experimental) | The in-between minute readings are added to your main Nightscout, so Nightscout shows a reading every minute | Off |
 | **Chart dots** | Small faded dots for the minute readings behind the normal 5-minute dots on Trio's home screen chart | Off |
 | **Glucose bubble** | Optionally a small line with the newest minute reading, or the minute reading as the big number | Off ("5-minute value only") |
-| **Insulin pause** | Suspends the pump for 15–120 min (Adjustments → Overrides, or remotely from the LoopFollow test branch) and resumes it automatically. See [section 15](#15-insulin-pause) | Not running |
-| **Automatic insulin pause** | 30-min insulin pause when two minute readings in a row are below 80 mg/dL and IOB ≥ 1 U. Switchable in Trio and from LoopFollow. See [15.5](#155-automatic-insulin-pause) | Off |
+| **Insulin suspend** | Suspends the pump for 15–120 min (Adjustments → Overrides, or remotely from the LoopFollow test branch) and resumes it automatically. See [section 15](#15-insulin-suspend) | Not running |
+| **Automatic insulin suspend** | Insulin suspend when two minute readings in a row are below 80 mg/dL and IOB ≥ 1 U, until glucose is back at ≥ 70 mg/dL. Red bar in Trio and LoopFollow. Switchable in Trio and from LoopFollow. See [15.5](#155-automatic-insulin-suspend) | Off |
 
 The algorithm, the bolus calculator, alarms, statistics, Apple Watch, Live Activity,
 HealthKit, Tidepool and Trio's own Nightscout upload **keep using only the 5-minute
@@ -230,10 +230,11 @@ contact image, Shortcuts, HealthKit, Tidepool and Trio's own Nightscout upload.
 | `Modules/Home/View/Chart/MainChartView.swift` | 1 extra chart layer, drawn first | Chart dots |
 | `Modules/Home/View/Header/CurrentGlucoseView.swift`, `HomeRootView+Header.swift` | Optional minute display | With "5-minute value only" the original code path runs |
 | `.github/workflows/build_trio.yml` | Branch builds sync from upstream `main` | Needed because nightscout/Trio has no branch with this name |
-| `APS/DeviceDataManager.swift` | 1 line at the start of `heartbeat(date:)`: `InsulinPauseManager.heartbeat(…)` | Checks whether an insulin pause has to end; the heartbeat itself is unchanged |
-| `Models/CommandPayload.swift`, `Services/RemoteControl/TrioRemoteControl.swift` | 2 remote command types (`insulin_pause`, `cancel_insulin_pause`) | Remote insulin pause from LoopFollow |
-| `Modules/Adjustments/View/AdjustmentsRootView.swift` | 1 line: "Insulin Pause" section above the overrides | Insulin pause UI |
-| `Services/Network/Nightscout/MinuteGlucoseExporter.swift` (fork file) | 1 call per live minute reading: `InsulinPauseManager.minuteReading(…)` | Automatic insulin pause |
+| `APS/DeviceDataManager.swift` | 1 line at the start of `heartbeat(date:)`: `InsulinPauseManager.heartbeat(…)` | Checks whether an insulin suspend has to end; the heartbeat itself is unchanged |
+| `Models/CommandPayload.swift`, `Services/RemoteControl/TrioRemoteControl.swift` | 3 remote command types (`insulin_pause`, `cancel_insulin_pause`, `set_auto_insulin_pause`) | Remote insulin suspend from LoopFollow |
+| `Modules/Adjustments/View/AdjustmentsRootView.swift` | 1 line: "Insulin Suspend" section above the overrides | Insulin suspend UI |
+| `Modules/Home/View/HomeRootView+BottomControls.swift` | 1 line: `AutoInsulinSuspendBanner { adjustmentView() }` | Red panel instead of the override panel while an automatic suspend runs; otherwise the original panel |
+| `Services/Network/Nightscout/MinuteGlucoseExporter.swift` (fork file) | 1 call per live minute reading: `InsulinPauseManager.minuteReading(…)` | Automatic insulin suspend (start and end at ≥ 70 mg/dL) |
 | `Trio.xcodeproj/project.pbxproj` | Registers the new files | Build only |
 
 New files: `MinuteGlucoseExport.swift`, `MinuteGlucoseExporter.swift`,
@@ -542,6 +543,7 @@ the branch stores no credentials of its own.
 | 11 Nov 2026 | `0be80af` | Detailed documentation |
 | 12 Nov 2026 | `ee1f700` | Bubble "Small line": smaller 5-minute value, two larger minute lines |
 | 12 Nov 2026 | `4b35360` | Bubble mode "Minute value with 5-min footnote" replaces "Small line" |
+| 1 Dec 2026 | `5a02c8f` | Renamed to "insulin suspend". Automatic suspend without fixed time: ends at ≥ 70 mg/dL or after 30 min without readings; re-arm above the limit instead of the 30-min cooldown; red home-screen panel; Nightscout start/end notes for LoopFollow's red bar (with retry) |
 | 30 Nov 2026 | `19461c9` | Automatic insulin pause (15.5), remote on/off command, `AutoInsulinPauseTests` |
 | 30 Nov 2026 | `4514b34` | Fix: project file entry for `TrioRemoteControl+InsulinPause.swift` quoted (Xcode could not open the project) |
 | 30 Nov 2026 | `36e489f`, `c8786f5` | Insulin pause (section 15), remote commands for LoopFollow, 2-min grace period for stale pump status, `InsulinPauseTests` |
@@ -551,22 +553,27 @@ All commits are authored by Claude (AI) on behalf of DIAforMary.
 
 ---
 
-## 15. Insulin pause
+## 15. Insulin suspend
+
+(Called "insulin pause" until 1 Dec 2026. Internal names in the code and the remote
+command names `insulin_pause` / `cancel_insulin_pause` / `set_auto_insulin_pause` stay
+unchanged for compatibility; everything the user sees says "insulin suspend".)
 
 **Why:** overrides can lower insulin only to 40 %. The override percentage scales basal
 and divides ISF and carb ratio, so 0 % would mean "ISF ÷ 0" and would also switch off the
-algorithm's own low-glucose safety checks. The insulin pause therefore does not touch the
-algorithm at all: it **suspends the pump** for a fixed time, the same as "Suspend
-delivery" in the pump settings, and resumes it automatically.
+algorithm's own low-glucose safety checks. The insulin suspend therefore does not touch the
+algorithm at all: it **suspends the pump**, the same as "Suspend delivery" in the pump
+settings, and resumes it automatically.
 
-### 15.1 Use
+### 15.1 Use (manual, timed)
 
 | Where | How |
 |---|---|
-| Trio | **Adjustments → Overrides → "Insulin Pause"** (top). Choose 15/30/45/60/90/120 min → "Pause insulin" → confirm. While running: countdown, end time, "Resume insulin now" |
-| LoopFollow (test branch) | **Remote → Insulin Pause** → duration → "Pause Insulin", or "Resume Insulin Now". Trio confirms with a notification |
+| Trio | **Adjustments → Overrides → "Insulin Suspend"** (top). Choose 15/30/45/60/90/120 min → "Insulin suspend" → confirm. While running: countdown, end time, "Resume insulin now" |
+| LoopFollow (test branch) | **Remote → Insulin Suspend** → duration → "Insulin Suspend", or "Resume Insulin Now". Trio confirms with a notification |
 
-Starting a pause while one is running only moves the end time (no new pump command).
+Starting a timed suspend while one is running only moves the end time (no new pump
+command). If an automatic suspend is running, it becomes a timed one.
 
 ### 15.2 What happens
 
@@ -574,87 +581,109 @@ Starting a pause while one is running only moves the end time (no new pump comma
    no basal, no SMB, no bolus (the pump rejects boluses while suspended).
 2. Trio already skips enacting doses while the pump is suspended; the suspend is in pump
    history, so IOB counts the missing basal correctly.
-3. Trio writes a Nightscout note ("Insulin pause started … until 21:40"); followers see
+3. Trio writes a Nightscout note ("Insulin suspend started … until 21:40"); followers see
    the suspend in the basal line.
 4. **Automatic resume** when the time is up. Checked on every CGM reading (also in the
-   background), every 15 s while Trio is open and when Trio becomes active. The pause
+   background), every 15 s while Trio is open and when Trio becomes active. The suspend
    survives an app restart.
-5. A notification "Insulin pause ended" is scheduled for the end time as a backup, and
+5. A notification "Insulin suspend ended" is scheduled for the end time as a backup, and
    "Insulin delivery resumed" is shown after a successful automatic resume.
 
 ### 15.3 Safeguards
 
 | Case | Behaviour |
 |---|---|
-| Duration | 5–120 min only (UI offers 15–120); never more than 2 h from now |
+| Duration (manual) | 5–120 min only (UI offers 15–120); never more than 2 h from now |
 | Pump already suspended by something else | Start refused ("The pump is already suspended") |
-| Automatic resume fails (pump out of range, Bluetooth off, pod error) | Retried on every check; time-sensitive notification **"Insulin is still paused!"** at once and every 5 min until the pump delivers again |
-| Pump resumed elsewhere (pump settings) | Pause cleared (after a 2-min grace period for a stale status right after the suspend) |
+| Automatic resume fails (pump out of range, Bluetooth off, pod error) | Retried on every check; time-sensitive notification **"Insulin is still suspended!"** at once and every 5 min until the pump delivers again |
+| Pump resumed elsewhere (pump settings) | Suspend cleared (after a 2-min grace period for a stale status right after the suspend) |
 | No pump connected | Start refused; at the end the failure notification is shown |
 | Original Trio receives the remote command | Unknown command type → rejected, nothing happens |
 
 **Limits:** the resume needs the pump in Bluetooth range and Trio running. If iOS does not
 wake Trio (no CGM readings, phone off), the pump stays suspended until Trio runs again;
-Omnipod beeps regularly while suspended, and the end notification reminds you. Please
-agree on the maximum pause duration with your diabetes team: a pump user has no
-long-acting insulin, so a long stop raises the risk of ketones.
+Omnipod beeps regularly while suspended, and the notifications remind you. Please agree
+on the limits with your diabetes team: a pump user has no long-acting insulin, so a long
+stop raises the risk of ketones.
 
 ### 15.4 Files
 
 | File | Content |
 |---|---|
-| `Services/RemoteControl/InsulinPause.swift` | Rules (durations, end time, resume decision, grace period, notification interval, storage) |
-| `Services/RemoteControl/InsulinPauseManager.swift` | Pump suspend/resume, checks, timer, notifications, Nightscout notes |
+| `Services/RemoteControl/InsulinPause.swift` | Rules (durations, end time, resume decisions incl. glucose and "no readings", re-arm, storage) |
+| `Services/RemoteControl/InsulinPauseManager.swift` | Pump suspend/resume, checks, timer, notifications, Nightscout notes (with retry for the automatic-suspend notes) |
 | `Services/RemoteControl/TrioRemoteControl+InsulinPause.swift` | Remote commands from LoopFollow |
-| `Modules/Adjustments/View/InsulinPauseSection.swift` | UI |
-| `TrioTests/InsulinPauseTests.swift` | `InsulinPauseTests` (11) and `AutoInsulinPauseTests` (11) |
+| `Modules/Adjustments/View/InsulinPauseSection.swift` | Settings UI |
+| `Modules/Home/View/AutoInsulinSuspendBanner.swift` | Red home-screen panel during an automatic suspend |
+| `TrioTests/InsulinPauseTests.swift` | `InsulinPauseTests` (14) and `AutoInsulinPauseTests` (12) |
 
-Stored: UserDefaults `InsulinPause.state` (start, end, source, failed resume attempts).
+Stored: UserDefaults `InsulinPause.state` (start, end or "until 70 mg/dL", source, last
+reading, failed resume attempts), `InsulinPause.pendingNotes` (notes still to upload).
 No database change.
 
-### 15.5 Automatic insulin pause
+### 15.5 Automatic insulin suspend
 
-**Off by default.** Adjustments → Overrides → **"Automatic Insulin Pause"**.
+**Off by default.** Adjustments → Overrides → **"Automatic Insulin Suspend"**.
 
 | Setting | Default | Range |
 |---|---|---|
-| Automatic insulin pause | Off | On/Off (also from LoopFollow) |
+| Automatic insulin suspend | Off | On/Off (also from LoopFollow) |
 | Minute reading below | 80 mg/dL | 60–100 mg/dL, steps of 5 |
 | and IOB at least | 1.0 U | 0.5–3 U, steps of 0.5 |
-| Pause | 30 min | fixed |
+| Ends at | ≥ 70 mg/dL | fixed, **no fixed duration** |
 
-**Rule (all must be true):**
+**Start (all must be true):**
 
 1. The newest **live** Libre 3 minute reading is **below the limit**, and so is the reading
    before it (two in a row, ≤ 150 s apart; the newest ≤ 150 s old). One noisy reading or a
    short compression low does not trigger it.
 2. **IOB ≥ the minimum**, taken from the last loop result (`monitor/iob.json`); if that is
    older than 15 min or missing, nothing happens.
-3. No insulin pause is running and the pump is not suspended.
-4. No pause ended in the last **30 min** (automatic, manual, remote, or resumed in the pump
-   settings). So cancelling an automatic pause does not make it start again right away.
+3. No insulin suspend is running and the pump is not suspended.
+4. **Armed:** after an automatic suspend has ended or was cancelled, a new one starts only
+   after a minute reading was **at or above the limit** (e.g. 80) again. This replaces the
+   former 30-min cooldown and prevents a loop "ends at 70 → starts again below 80".
+   After a manual (timed) suspend the automatic one stays armed.
 
-Then the normal insulin pause starts for 30 min (section 15.2/15.3: automatic resume,
-failure alarm, notes). Notification: **"Insulin paused automatically – 76 mg/dL, IOB 1.4 U.
-No insulin until 22:58. Treat the low as usual."** Nightscout note with the same reason.
-In Trio the running pause shows "Started automatically" and the reason.
+**End (whichever comes first):**
 
-**Stopping it:**
+| End | What happens |
+|---|---|
+| A minute reading **≥ 70 mg/dL** | Trio resumes the pump, notification "Insulin delivery resumed (glucose 71 mg/dL)" |
+| **No glucose reading for 30 min** (sensor/Bluetooth lost) | Notification after 10 min ("No glucose readings – insulin suspended"), at 30 min Trio resumes insulin. Both notifications are scheduled in advance and moved with every reading, so they come even if iOS does not wake Trio |
+| "Resume insulin" in Trio (red panel or Adjustments) or "Resume Insulin Now" in LoopFollow | Resumed at once |
+| Pump resumed in the pump settings | Suspend cleared |
+| A timed suspend is started on top | Becomes a timed suspend |
+
+**Display:**
+
+- **Trio home screen:** a **red panel "Automatic insulin suspend"** in the place of the
+  override / temp target panel, with "until ≥ 70 mg/dL · since 14:05 · now 64" and a ✕ to
+  resume insulin (with confirmation). The override panel comes back when it ends.
+- **Nightscout:** note `Automatic insulin suspend started: 76 mg/dL, IOB 1.4 U – until
+  glucose ≥ 70 mg/dL` and at the end `Automatic insulin suspend ended: glucose 71 mg/dL –
+  insulin delivery resumed`. These fixed prefixes are what the LoopFollow test branch reads.
+  If an upload fails, the note is retried on the next CGM readings (max. 6 h).
+- **LoopFollow (test branch):** red bar "Automatic insulin suspend · since 14:05" on the main
+  screen and a red band in the chart for as long as it runs.
+- Notification at the start: **"Automatic insulin suspend – 76 mg/dL, IOB 1.4 U. No insulin
+  until glucose is back at 70 mg/dL. Treat the low as usual."**
+
+**Switching:**
 
 | What | Trio | LoopFollow (test branch) |
 |---|---|---|
-| End a running (automatic) pause | "Resume insulin now" | Remote → Insulin Pause → "Resume Insulin Now" |
-| Switch the automatic pause off | Toggle off | Remote → Insulin Pause → "Turn Automatic Pause Off" (Trio confirms "Automatic insulin pause OFF") |
-| Switch it on again | Toggle on | "Turn Automatic Pause On" |
+| End a running automatic suspend | ✕ on the red panel, or "Resume insulin now" | Remote → Insulin Suspend → "Resume Insulin Now" |
+| Switch the automatic suspend off | Toggle off | Remote → Insulin Suspend → "Turn Automatic Suspend Off" (Trio confirms "Automatic insulin suspend OFF") |
+| Switch it on again | Toggle on | "Turn Automatic Suspend On" |
 
-Switching off does not end a pause that is already running; use "Resume" for that.
+Switching off does not end a suspend that is already running; use "Resume" for that.
 
-**Limits:** needs Libre 3 / 3+ through LibreLoop (minute readings). A pause only stops further
-insulin; insulin on board keeps working, so lows must still be treated with carbs. Trio's
-algorithm already sets 0 U/h when it predicts a low; the automatic pause adds a guaranteed
-full stop (no bolus either) based on the minute value. Agree on the limits with the diabetes
-team.
+**Limits:** needs Libre 3 / 3+ through LibreLoop (minute readings). A suspend only stops
+further insulin; insulin on board keeps working, so lows must still be treated with carbs.
+Trio's algorithm already sets 0 U/h when it predicts a low; the automatic suspend adds a
+guaranteed full stop (no bolus either) based on the minute value. Agree on the limits with
+the diabetes team.
 
-Stored: UserDefaults `AutoInsulinPause.settings`, `AutoInsulinPause.lastPauseEnd`. Remote
-command: `set_auto_insulin_pause` with `enabled` (true/false).
-
+Stored: UserDefaults `AutoInsulinPause.settings`, `AutoInsulinPause.armed`. Remote command:
+`set_auto_insulin_pause` with `enabled` (true/false).
