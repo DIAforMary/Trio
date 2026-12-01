@@ -4,13 +4,18 @@ import LoopKit
 import UIKit
 import UserNotifications
 
-/// Fork feature (branch `libre-1min-display`): runs an insulin pause.
+/// Fork feature (branch `libre-1min-display`): runs an insulin suspend.
 ///
 /// - Start: suspends the pump with the pump manager's own suspend command
 ///   (the same one as "Suspend delivery" in the pump settings).
-/// - End: resumes the pump automatically when the time is up. The check runs
-///   on every CGM heartbeat (also in the background), on a timer while the
-///   app is open and when the app becomes active.
+/// - End: resumes the pump automatically when the time is up (manual
+///   suspend) or when glucose is back at ≥ 70 mg/dL (automatic suspend; also
+///   after 30 min without readings). The check runs on every CGM heartbeat
+///   and minute reading (also in the background), on a timer while the app is
+///   open and when the app becomes active.
+/// - Automatic suspend: start and end are written to Nightscout as notes with
+///   fixed prefixes, so LoopFollow can show a red bar; failed uploads of these
+///   notes are retried.
 /// - If the automatic resume fails (e.g. pump out of Bluetooth range), it is
 ///   retried on every check and a time-sensitive notification is shown right
 ///   away and then every 5 minutes until the pump delivers again.
@@ -22,8 +27,11 @@ import UserNotifications
     @Published private(set) var state: InsulinPause.State?
     @Published private(set) var isBusy = false
     @Published private(set) var lastError: String?
-    /// Automatic insulin pause (off by default).
+    /// Automatic insulin suspend (off by default).
     @Published private(set) var autoSettings = AutoInsulinPause.loadSettings()
+    /// `false` after an automatic suspend ended, until glucose was at or above
+    /// the threshold again.
+    @Published private(set) var autoArmed = AutoInsulinPause.loadArmed()
 
     enum PauseError: LocalizedError {
         case noPump
@@ -36,7 +44,7 @@ import UserNotifications
             case .noPump: return String(localized: "No pump connected.")
             case .alreadySuspended: return String(localized: "The pump is already suspended.")
             case .invalidDuration: return String(localized: "Duration must be 5 to 120 minutes.")
-            case .notActive: return String(localized: "No insulin pause is running.")
+            case .notActive: return String(localized: "No insulin suspend is running.")
             }
         }
     }
@@ -46,17 +54,24 @@ import UserNotifications
         static let failure = "InsulinPause.resumeFailed"
         static let resumed = "InsulinPause.resumed"
         static let autoStarted = "InsulinPause.autoStarted"
+        static let noReadings = "InsulinPause.noReadings"
+        static let noReadingsResume = "InsulinPause.noReadingsResume"
     }
+
+    /// Nightscout notes for the LoopFollow bar that could not be uploaded yet.
+    private struct PendingNote: Codable {
+        let note: String
+        let date: Date
+    }
+
+    private static let pendingNotesKey = "InsulinPause.pendingNotes"
+    private var retryingNotes = false
 
     private var pumpManager: PumpManager?
     private var timer: Timer?
     private var activeObserver: NSObjectProtocol?
     private var previousReading: AutoInsulinPause.Reading?
     private var latestReading: AutoInsulinPause.Reading?
-    private var lastPauseEnd: Date? {
-        get { UserDefaults.standard.object(forKey: AutoInsulinPause.Keys.lastPauseEnd) as? Date }
-        set { UserDefaults.standard.set(newValue, forKey: AutoInsulinPause.Keys.lastPauseEnd) }
-    }
 
     private init() {
         state = InsulinPause.loadState()
@@ -78,18 +93,20 @@ import UserNotifications
             let manager = InsulinPauseManager.shared
             if let pumpManager { manager.pumpManager = pumpManager }
             await manager.check(now: now)
+            await manager.retryPendingNotes()
         }
     }
 
     /// Called by the minute-reading observer (`MinuteGlucoseExporter`) for every
-    /// live Libre 3 reading. Decides about an automatic insulin pause.
+    /// live Libre 3 reading. Ends an automatic suspend at ≥ 70 mg/dL and
+    /// decides about starting one.
     nonisolated static func minuteReading(id: String, date: Date, mgdl: Int) {
         Task { @MainActor in
             await InsulinPauseManager.shared.handleMinuteReading(.init(id: id, date: date, mgdl: mgdl))
         }
     }
 
-    /// Switches the automatic insulin pause on or off (Trio settings or LoopFollow).
+    /// Switches the automatic insulin suspend on or off (Trio settings or LoopFollow).
     func setAutoEnabled(_ enabled: Bool, source: InsulinPause.Source) async {
         var settings = autoSettings
         settings.enabled = enabled
@@ -102,11 +119,13 @@ import UserNotifications
         let switched = clamped.enabled != autoSettings.enabled
         autoSettings = clamped
         AutoInsulinPause.saveSettings(clamped)
-        debug(.apsManager, "Automatic insulin pause settings changed (\(source.rawValue)): \(clamped)")
+        debug(.apsManager, "Automatic insulin suspend settings changed (\(source.rawValue)): \(clamped)")
         if switched {
             await uploadNote(
-                "Automatic insulin pause turned \(clamped.enabled ? "ON" : "OFF") (\(source.label))"
-                    + (clamped.enabled ? ": below \(clamped.thresholdMgdl) mg/dL with IOB ≥ \(AutoInsulinPause.iobText(clamped.minimumIOB)) U → \(clamped.minutes) min" : "")
+                "Automatic insulin suspend turned \(clamped.enabled ? "ON" : "OFF") (\(source.label))"
+                    + (clamped.enabled
+                        ? ": below \(clamped.thresholdMgdl) mg/dL with IOB ≥ \(AutoInsulinPause.iobText(clamped.minimumIOB)) U, until ≥ \(AutoInsulinPause.resumeMgdl) mg/dL"
+                        : "")
             )
         }
     }
@@ -116,6 +135,26 @@ import UserNotifications
         guard reading.id != latestReading?.id else { return }
         previousReading = latestReading
         latestReading = reading
+
+        // Re-arm once glucose is at or above the threshold.
+        let armed = AutoInsulinPause.armed(current: autoArmed, readingMgdl: reading.mgdl, settings: autoSettings)
+        if armed != autoArmed { setArmed(armed) }
+
+        // A running automatic suspend: note the reading, end it at ≥ 70 mg/dL.
+        if var running = state, running.isAutomatic, reading.date > running.startDate {
+            running.lastReadingDate = reading.date
+            running.lastReadingMgdl = reading.mgdl
+            setState(running)
+            scheduleNoReadingsNotifications(for: running)
+            if !isBusy, case let .resume(why) = InsulinPause.glucoseAction(
+                state: running,
+                readingDate: reading.date,
+                mgdl: reading.mgdl
+            ) {
+                try? await resume(why, automatic: true)
+            }
+            return
+        }
 
         guard autoSettings.enabled, !isBusy else { return }
         let (iob, iobDate) = currentIOB()
@@ -128,24 +167,26 @@ import UserNotifications
             now: Date(),
             pauseRunning: state != nil,
             pumpSuspended: currentPumpManager().flatMap { pumpSuspended($0) },
-            lastPauseEnd: lastPauseEnd
+            armed: autoArmed
         )
         switch AutoInsulinPause.decide(context) {
         case let .start(reason):
             do {
-                let started = try await start(minutes: autoSettings.minutes, source: .automatic, reason: reason)
+                try await startAutomatic(reason: reason, readingDate: reading.date, mgdl: reading.mgdl)
                 notify(
                     id: NotificationID.autoStarted,
-                    title: String(localized: "Insulin paused automatically"),
-                    body: String(localized: "\(reason). No insulin until \(InsulinPause.timeText(started.endDate)). Treat the low as usual."),
+                    title: String(localized: "Automatic insulin suspend"),
+                    body: String(
+                        localized: "\(reason). No insulin until glucose is back at \(AutoInsulinPause.resumeMgdl) mg/dL. Treat the low as usual."
+                    ),
                     at: nil
                 )
             } catch {
-                debug(.apsManager, "Automatic insulin pause could not start: \(error)")
+                debug(.apsManager, "Automatic insulin suspend could not start: \(error)")
             }
         case let .skip(why):
             if reading.mgdl < autoSettings.thresholdMgdl {
-                debug(.apsManager, "Automatic insulin pause not started: \(why)")
+                debug(.apsManager, "Automatic insulin suspend not started: \(why)")
             }
         }
     }
@@ -158,58 +199,87 @@ import UserNotifications
         return (first.iob, first.time)
     }
 
-    /// Starts a pause, or changes the end of a running one to `minutes` from now.
+    /// Starts a manual (timed) suspend, or changes the end of a running one
+    /// to `minutes` from now. A running automatic suspend becomes a timed one.
     @discardableResult func start(
         minutes: Int,
-        source: InsulinPause.Source,
-        reason: String? = nil
+        source: InsulinPause.Source
     ) async throws -> InsulinPause.State {
         guard let minutes = InsulinPause.validatedMinutes(minutes) else { throw PauseError.invalidDuration }
         guard let pump = currentPumpManager() else { throw PauseError.noPump }
         let now = Date()
+        let endDate = InsulinPause.endDate(startingAt: now, minutes: minutes)
 
-        if var running = state {
-            // Already paused by us: only move the end time, no new pump command.
-            running.endDate = InsulinPause.endDate(startingAt: now, minutes: minutes)
-            setState(running)
-            scheduleEndNotification(for: running)
-            await uploadNote("Insulin pause changed (\(source.label)): until \(InsulinPause.timeText(running.endDate))")
-            return running
+        if let running = state {
+            // Already suspended by us: only change the end, no new pump command.
+            let wasAutomatic = running.isAutomatic
+            var timed = running
+            timed.endDate = endDate
+            timed.source = source
+            timed.resumeAtMgdl = nil
+            setState(timed)
+            removeNoReadingsNotifications()
+            scheduleEndNotification(for: timed)
+            if wasAutomatic {
+                setArmed(false)
+                await uploadMarker(
+                    "\(AutoInsulinPause.endNotePrefix): replaced by an insulin suspend until \(InsulinPause.timeText(endDate)) (\(source.label))"
+                )
+            } else {
+                await uploadNote("Insulin suspend changed (\(source.label)): until \(InsulinPause.timeText(endDate))")
+            }
+            return timed
         }
 
         if pumpSuspended(pump) == true { throw PauseError.alreadySuspended }
+        try await suspendPump(pump)
 
-        isBusy = true
-        defer { isBusy = false }
-        do {
-            try await suspend(pump)
-        } catch {
-            lastError = String(localized: "Pump could not be suspended: \(error.localizedDescription)")
-            debug(.apsManager, "Insulin pause: suspend failed: \(error)")
-            throw error
-        }
-
-        let newState = InsulinPause.State(
-            startDate: now,
-            endDate: InsulinPause.endDate(startingAt: now, minutes: minutes),
-            source: source,
-            reason: reason
-        )
-        lastError = nil
+        let newState = InsulinPause.State(startDate: now, endDate: endDate, source: source)
         setState(newState)
         scheduleEndNotification(for: newState)
-        debug(.apsManager, "Insulin pause started for \(minutes) min (\(source.rawValue))")
+        debug(.apsManager, "Insulin suspend started for \(minutes) min (\(source.rawValue))")
         await uploadNote(
-            "Insulin pause started (\(source.label)): \(minutes) min, until \(InsulinPause.timeText(newState.endDate))"
-                + (reason.map { " – \($0)" } ?? "")
+            "Insulin suspend started (\(source.label)): \(minutes) min, until \(InsulinPause.timeText(endDate))"
         )
         return newState
     }
 
-    /// Ends the pause now and resumes the pump.
+    /// Starts an automatic suspend without fixed end (ends at ≥ 70 mg/dL).
+    private func startAutomatic(reason: String, readingDate: Date, mgdl: Int) async throws {
+        guard let pump = currentPumpManager() else { throw PauseError.noPump }
+        if pumpSuspended(pump) == true { throw PauseError.alreadySuspended }
+        let now = Date()
+        try await suspendPump(pump)
+
+        var newState = InsulinPause.State(startDate: now, endDate: nil, source: .automatic, reason: reason)
+        newState.resumeAtMgdl = AutoInsulinPause.resumeMgdl
+        newState.lastReadingDate = max(readingDate, now)
+        newState.lastReadingMgdl = mgdl
+        setState(newState)
+        scheduleNoReadingsNotifications(for: newState)
+        debug(.apsManager, "Automatic insulin suspend started: \(reason)")
+        await uploadMarker(
+            "\(AutoInsulinPause.startNotePrefix): \(reason) – until glucose ≥ \(AutoInsulinPause.resumeMgdl) mg/dL"
+        )
+    }
+
+    private func suspendPump(_ pump: PumpManager) async throws {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            try await suspend(pump)
+            lastError = nil
+        } catch {
+            lastError = String(localized: "Pump could not be suspended: \(error.localizedDescription)")
+            debug(.apsManager, "Insulin suspend: suspend failed: \(error)")
+            throw error
+        }
+    }
+
+    /// Ends the suspend now and resumes the pump.
     func resumeNow(source: InsulinPause.Source) async throws {
         guard state != nil else { throw PauseError.notActive }
-        try await resume(reason: "ended early (\(source.label))", automatic: false)
+        try await resume(reasonText: "ended early (\(source.label))", automatic: false)
     }
 
     // MARK: - Checking
@@ -221,19 +291,36 @@ import UserNotifications
         case .none:
             break
         case .forget:
-            debug(.apsManager, "Insulin pause: pump delivers again, pause cleared")
+            debug(.apsManager, "Insulin suspend: pump delivers again, suspend cleared")
+            let wasAutomatic = state?.isAutomatic == true
             finish()
-            await uploadNote("Insulin pause ended: pump was resumed outside the insulin pause")
-        case .resume:
-            try? await resume(reason: "time is up", automatic: true)
+            if wasAutomatic {
+                await uploadMarker("\(AutoInsulinPause.endNotePrefix): pump was resumed outside Trio's insulin suspend")
+            } else {
+                await uploadNote("Insulin suspend ended: pump was resumed outside Trio's insulin suspend")
+            }
+        case let .resume(why):
+            try? await resume(why, automatic: true)
         }
     }
 
-    private func resume(reason: String, automatic: Bool) async throws {
+    private func resume(_ why: InsulinPause.ResumeReason, automatic: Bool) async throws {
+        switch why {
+        case .timeUp:
+            try await resume(reasonText: "time is up", automatic: automatic)
+        case let .glucoseRecovered(mgdl):
+            try await resume(reasonText: "glucose \(mgdl) mg/dL", automatic: automatic)
+        case .noReadings:
+            try await resume(reasonText: "no glucose readings for 30 min", automatic: automatic)
+        }
+    }
+
+    private func resume(reasonText: String, automatic: Bool) async throws {
         guard let pump = currentPumpManager() else {
             reportResumeFailure(PauseError.noPump)
             throw PauseError.noPump
         }
+        let wasAutomatic = state?.isAutomatic == true
         isBusy = true
         defer { isBusy = false }
         do {
@@ -242,15 +329,21 @@ import UserNotifications
             reportResumeFailure(error)
             throw error
         }
-        debug(.apsManager, "Insulin pause: pump resumed (\(reason))")
+        debug(.apsManager, "Insulin suspend: pump resumed (\(reasonText))")
         finish()
-        if automatic { notifyResumed() }
-        await uploadNote("Insulin pause \(reason): insulin delivery resumed")
+        if automatic { notifyResumed(reasonText) }
+        if wasAutomatic {
+            await uploadMarker("\(AutoInsulinPause.endNotePrefix): \(reasonText) – insulin delivery resumed")
+        } else {
+            await uploadNote("Insulin suspend ended (\(reasonText)): insulin delivery resumed")
+        }
     }
 
     private func finish() {
-        // Starts the cooldown for the automatic pause, however the pause ended.
-        lastPauseEnd = Date()
+        // After an automatic suspend: no new one until glucose was at or
+        // above the threshold again, however it ended.
+        if state?.isAutomatic == true { setArmed(false) }
+        removeNoReadingsNotifications()
         lastError = nil
         setState(nil)
         UNUserNotificationCenter.current().removePendingNotificationRequests(
@@ -261,7 +354,7 @@ import UserNotifications
 
     private func reportResumeFailure(_ error: Error) {
         lastError = String(localized: "Resume failed: \(error.localizedDescription)")
-        debug(.apsManager, "Insulin pause: resume failed: \(error)")
+        debug(.apsManager, "Insulin suspend: resume failed: \(error)")
         guard var current = state else { return }
         let now = Date()
         current.failedResumeAttempts += 1
@@ -269,7 +362,7 @@ import UserNotifications
             current.lastFailureNotice = now
             notify(
                 id: NotificationID.failure,
-                title: String(localized: "Insulin is still paused!"),
+                title: String(localized: "Insulin is still suspended!"),
                 body: String(localized: "Trio could not resume the pump (\(error.localizedDescription)). Open Trio and resume insulin delivery."),
                 at: nil
             )
@@ -318,6 +411,11 @@ import UserNotifications
 
     // MARK: - State, timer, notifications
 
+    private func setArmed(_ armed: Bool) {
+        autoArmed = armed
+        AutoInsulinPause.saveArmed(armed)
+    }
+
     private func setState(_ newState: InsulinPause.State?) {
         state = newState
         InsulinPause.saveState(newState)
@@ -335,20 +433,50 @@ import UserNotifications
         }
     }
 
-    private func scheduleEndNotification(for state: InsulinPause.State) {
+    /// Local notifications fire even if iOS does not wake Trio: after 10 min
+    /// without readings (warning) and after 30 min (Trio resumes). Moved on
+    /// every reading.
+    private func scheduleNoReadingsNotifications(for state: InsulinPause.State) {
+        let base = state.lastReadingDate ?? state.startDate
         notify(
-            id: NotificationID.end,
-            title: String(localized: "Insulin pause ended"),
-            body: String(localized: "Trio is resuming insulin delivery. If the pump still shows \"suspended\", open Trio."),
-            at: state.endDate
+            id: NotificationID.noReadings,
+            title: String(localized: "No glucose readings – insulin suspended"),
+            body: String(
+                localized: "Automatic insulin suspend is on, but no glucose reading for 10 min. Trio resumes insulin after 30 min without readings."
+            ),
+            at: base.addingTimeInterval(InsulinPause.noReadingsWarning)
+        )
+        notify(
+            id: NotificationID.noReadingsResume,
+            title: String(localized: "Insulin suspend ending"),
+            body: String(
+                localized: "No glucose readings for 30 min: Trio is resuming insulin delivery. If the pump still shows \"suspended\", open Trio."
+            ),
+            at: base.addingTimeInterval(InsulinPause.noReadingsResume)
         )
     }
 
-    private func notifyResumed() {
+    private func removeNoReadingsNotifications() {
+        let ids = [NotificationID.noReadings, NotificationID.noReadingsResume]
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [NotificationID.noReadings])
+    }
+
+    private func scheduleEndNotification(for state: InsulinPause.State) {
+        guard let endDate = state.endDate else { return }
+        notify(
+            id: NotificationID.end,
+            title: String(localized: "Insulin suspend ended"),
+            body: String(localized: "Trio is resuming insulin delivery. If the pump still shows \"suspended\", open Trio."),
+            at: endDate
+        )
+    }
+
+    private func notifyResumed(_ reasonText: String) {
         notify(
             id: NotificationID.resumed,
             title: String(localized: "Insulin delivery resumed"),
-            body: String(localized: "The insulin pause has ended."),
+            body: String(localized: "The insulin suspend has ended (\(reasonText))."),
             at: nil
         )
     }
@@ -367,8 +495,43 @@ import UserNotifications
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
     }
 
-    private func uploadNote(_ note: String) async {
-        guard let nightscout = TrioApp.resolver.resolve(NightscoutManager.self) else { return }
-        await nightscout.uploadNoteTreatment(note: note)
+    @discardableResult private func uploadNote(_ note: String) async -> Bool {
+        guard let nightscout = TrioApp.resolver.resolve(NightscoutManager.self) else { return false }
+        return await nightscout.uploadNoteTreatment(note: note)
+    }
+
+    /// Start/end note of an automatic suspend (LoopFollow's red bar). Kept and
+    /// retried on the next heartbeats if the upload fails (max. 6 h).
+    private func uploadMarker(_ note: String) async {
+        var pending = loadPendingNotes()
+        pending.append(PendingNote(note: note, date: Date()))
+        savePendingNotes(pending)
+        await retryPendingNotes()
+    }
+
+    func retryPendingNotes() async {
+        guard !retryingNotes else { return }
+        retryingNotes = true
+        defer { retryingNotes = false }
+        var pending = loadPendingNotes().filter { Date().timeIntervalSince($0.date) < 6 * 3600 }
+        while let first = pending.first {
+            guard await uploadNote(first.note) else { break }
+            pending.removeFirst()
+            savePendingNotes(pending)
+        }
+        savePendingNotes(pending)
+    }
+
+    private func loadPendingNotes() -> [PendingNote] {
+        guard let data = UserDefaults.standard.data(forKey: Self.pendingNotesKey) else { return [] }
+        return (try? JSONDecoder().decode([PendingNote].self, from: data)) ?? []
+    }
+
+    private func savePendingNotes(_ notes: [PendingNote]) {
+        if notes.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.pendingNotesKey)
+        } else if let data = try? JSONEncoder().encode(notes) {
+            UserDefaults.standard.set(data, forKey: Self.pendingNotesKey)
+        }
     }
 }
