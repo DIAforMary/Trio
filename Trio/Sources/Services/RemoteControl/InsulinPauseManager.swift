@@ -124,7 +124,7 @@ import UserNotifications
             await uploadNote(
                 "Automatic insulin suspend turned \(clamped.enabled ? "ON" : "OFF") (\(source.label))"
                     + (clamped.enabled
-                        ? ": ≤ \(clamped.thresholdMgdl) mg/dL with IOB ≥ \(AutoInsulinPause.iobText(clamped.minimumIOB)) U, until ≥ \(AutoInsulinPause.resumeMgdl(clamped)) mg/dL"
+                        ? ": ≤ \(clamped.thresholdMgdl) mg/dL\(AutoInsulinPause.iobRuleText(clamped)), until ≥ \(AutoInsulinPause.resumeMgdl(clamped)) mg/dL"
                         : "")
             )
         }

@@ -153,10 +153,12 @@ import Testing
         iobAge: TimeInterval = 120,
         pauseRunning: Bool = false,
         pumpSuspended: Bool? = false,
-        armed: Bool = true
+        armed: Bool = true,
+        minimumIOB: Decimal = 1
     ) -> AutoInsulinPause.Context {
         var settings = AutoInsulinPause.Settings()
         settings.enabled = enabled
+        settings.minimumIOB = minimumIOB
         return AutoInsulinPause.Context(
             settings: settings,
             latest: reading(2, mgdl: latest, secondsAgo: latestAge),
@@ -170,11 +172,12 @@ import Testing
         )
     }
 
-    @Test("Defaults: off, 80 mg/dL, IOB 1 U, ends at the same limit") func defaults() {
+    @Test("Defaults: off, 80 mg/dL, no IOB condition, ends at the same limit") func defaults() {
         let settings = AutoInsulinPause.Settings()
         #expect(settings.enabled == false)
         #expect(settings.thresholdMgdl == 80)
-        #expect(settings.minimumIOB == 1)
+        #expect(settings.minimumIOB == 0)
+        #expect(settings.usesIOB == false)
         #expect(AutoInsulinPause.resumeMgdl(settings) == 80)
         var custom = settings
         custom.thresholdMgdl = 70
@@ -213,6 +216,14 @@ import Testing
         #expect(AutoInsulinPause.decide(context(iobAge: 16 * 60)) == .skip(.iobUnknownOrStale))
     }
 
+    @Test("IOB condition 0 U (default): two low readings are enough, any IOB") func noIOBCondition() {
+        #expect(AutoInsulinPause.decide(context(iob: 0.2, minimumIOB: 0)) == .start(reason: "76 mg/dL, IOB 0.2 U"))
+        #expect(AutoInsulinPause.decide(context(iob: -0.5, minimumIOB: 0)) == .start(reason: "76 mg/dL, IOB -0.5 U"))
+        #expect(AutoInsulinPause.decide(context(iob: nil, minimumIOB: 0)) == .start(reason: "76 mg/dL"))
+        #expect(AutoInsulinPause.decide(context(iobAge: 16 * 60, minimumIOB: 0)) == .start(reason: "76 mg/dL"))
+        #expect(AutoInsulinPause.decide(context(previous: 81, minimumIOB: 0)) == .skip(.notConfirmed))
+    }
+
     @Test("Already paused or pump suspended: no new pause") func alreadyPaused() {
         #expect(AutoInsulinPause.decide(context(pauseRunning: true)) == .skip(.alreadyPaused))
         #expect(AutoInsulinPause.decide(context(pumpSuspended: true)) == .skip(.pumpSuspended))
@@ -241,10 +252,13 @@ import Testing
     @Test("Settings are kept within safe limits") func clamping() {
         var settings = AutoInsulinPause.Settings()
         settings.thresholdMgdl = 150
-        settings.minimumIOB = 0
-        let clamped = AutoInsulinPause.clamped(settings)
+        settings.minimumIOB = -1
+        var clamped = AutoInsulinPause.clamped(settings)
         #expect(clamped.thresholdMgdl == 100)
-        #expect(clamped.minimumIOB == 0.5)
+        #expect(clamped.minimumIOB == 0)
+        settings.minimumIOB = 5
+        clamped = AutoInsulinPause.clamped(settings)
+        #expect(clamped.minimumIOB == 3)
     }
 
     @Test("Settings are stored and loaded") func persistence() throws {
@@ -254,8 +268,21 @@ import Testing
         var settings = AutoInsulinPause.Settings()
         settings.enabled = true
         settings.thresholdMgdl = 75
+        settings.minimumIOB = 1.5
         AutoInsulinPause.saveSettings(settings, to: defaults)
         #expect(AutoInsulinPause.loadSettings(from: defaults) == settings)
+    }
+
+    @Test("Settings saved before the change (IOB ≥ 1 U default) move to no IOB condition once") func migration() throws {
+        let defaults = try #require(UserDefaults(suiteName: "AutoInsulinPauseMigrationTests"))
+        defaults.removePersistentDomain(forName: "AutoInsulinPauseMigrationTests")
+        let old = #"{"enabled":true,"thresholdMgdl":75,"minimumIOB":1}"#
+        defaults.set(Data(old.utf8), forKey: AutoInsulinPause.Keys.settings)
+        let loaded = AutoInsulinPause.loadSettings(from: defaults)
+        #expect(loaded.enabled == true)
+        #expect(loaded.thresholdMgdl == 75)
+        #expect(loaded.minimumIOB == 0)
+        #expect(loaded.revision == AutoInsulinPause.Settings.currentRevision)
     }
 }
 

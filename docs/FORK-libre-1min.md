@@ -48,7 +48,7 @@ only**:
 | **Chart dots** | Small faded dots for the minute readings behind the normal 5-minute dots on Trio's home screen chart | Off |
 | **Glucose bubble** | Optionally a small line with the newest minute reading, or the minute reading as the big number | Off ("5-minute value only") |
 | **Insulin suspend** | Suspends the pump for 15–120 min (Settings → Algorithm → Insulin Suspend, or remotely from the LoopFollow test branch) and resumes it automatically. See [section 15](#15-insulin-suspend) | Not running |
-| **Automatic insulin suspend** | Insulin suspend when two minute readings in a row are ≤ 80 mg/dL and IOB ≥ 1 U, until the first reading ≥ 80 mg/dL. Red bar in Trio and LoopFollow. Switchable in Trio and from LoopFollow. See [15.5](#155-automatic-insulin-suspend) | Off |
+| **Automatic insulin suspend** | Insulin suspend when two minute readings in a row are ≤ 80 mg/dL (optional IOB minimum, default off), until the first reading ≥ 80 mg/dL. Red bar in Trio and LoopFollow. Switchable in Trio and from LoopFollow. See [15.5](#155-automatic-insulin-suspend) | Off |
 
 The algorithm, the bolus calculator, alarms, statistics, Apple Watch, Live Activity,
 HealthKit, Tidepool and Trio's own Nightscout upload **keep using only the 5-minute
@@ -544,7 +544,7 @@ the branch stores no credentials of its own.
 | 12 Nov 2026 | `ee1f700` | Bubble "Small line": smaller 5-minute value, two larger minute lines |
 | 12 Nov 2026 | `4b35360` | Bubble mode "Minute value with 5-min footnote" replaces "Small line" |
 | 1 Dec 2026 | `5a02c8f` | Renamed to "insulin suspend". Automatic suspend without fixed time: ends at ≥ 70 mg/dL or after 30 min without readings; re-arm above the limit instead of the 30-min cooldown; red home-screen panel; Nightscout start/end notes for LoopFollow's red bar (with retry) (TestFlight 1.0.2 (72)) |
-| 2 Dec 2026 | – | Automatic suspend starts after two readings **≤** the limit and ends at the first reading **≥** the same limit (default 80 mg/dL instead of 70); insulin suspend settings moved from Adjustments → Overrides to **Settings → Algorithm → Insulin Suspend**. Red home panel also for a manual suspend ("Manual insulin suspend" with end time and countdown); the reading that ends an automatic suspend now re-arms it (before, a second reading ≥ the limit was needed); "Insulin suspend changed" note now includes the minutes |
+| 2 Dec 2026 | – | Automatic suspend starts after two readings **≤** the limit and ends at the first reading **≥** the same limit (default 80 mg/dL instead of 70); insulin suspend settings moved from Adjustments → Overrides to **Settings → Algorithm → Insulin Suspend**. IOB condition now optional, default 0 U (= two readings ≤ the limit are enough; existing settings moved to 0 U once, can be set again in the GUI). Red home panel also for a manual suspend ("Manual insulin suspend" with end time and countdown); the reading that ends an automatic suspend now re-arms it (before, a second reading ≥ the limit was needed); "Insulin suspend changed" note now includes the minutes |
 | 30 Nov 2026 | `19461c9` | Automatic insulin pause (15.5), remote on/off command, `AutoInsulinPauseTests` |
 | 30 Nov 2026 | `4514b34` | Fix: project file entry for `TrioRemoteControl+InsulinPause.swift` quoted (Xcode could not open the project) |
 | 30 Nov 2026 | `36e489f`, `c8786f5` | Insulin pause (section 15), remote commands for LoopFollow, 2-min grace period for stale pump status, `InsulinPauseTests` |
@@ -616,7 +616,7 @@ stop raises the risk of ketones.
 | `Services/RemoteControl/TrioRemoteControl+InsulinPause.swift` | Remote commands from LoopFollow |
 | `Modules/Adjustments/View/InsulinPauseSection.swift` | Settings UI (`InsulinPauseSection`, shown by `InsulinSuspendSettingsView` in Settings → Algorithm) |
 | `Modules/Home/View/AutoInsulinSuspendBanner.swift` | Red home-screen panel during every insulin suspend ("Automatic insulin suspend" / "Manual insulin suspend") |
-| `TrioTests/InsulinPauseTests.swift` | `InsulinPauseTests` (14) and `AutoInsulinPauseTests` (12) |
+| `TrioTests/InsulinPauseTests.swift` | `InsulinPauseTests` (14) and `AutoInsulinPauseTests` (14) |
 
 Stored: UserDefaults `InsulinPause.state` (start, end or "until ≥ limit", source, last
 reading, failed resume attempts), `InsulinPause.pendingNotes` (notes still to upload).
@@ -630,7 +630,7 @@ No database change.
 |---|---|---|
 | Automatic insulin suspend | Off | On/Off (also from LoopFollow) |
 | Minute reading at or below | 80 mg/dL | 60–100 mg/dL, steps of 5 |
-| and IOB at least | 1.0 U | 0.5–3 U, steps of 0.5 |
+| and IOB at least | 0 U = not required | 0–3 U, steps of 0.5 |
 | Ends at | first reading ≥ the same limit (80 mg/dL) | follows the limit, **no fixed duration** |
 
 **Start (all must be true):**
@@ -638,8 +638,10 @@ No database change.
 1. The newest **live** Libre 3 minute reading is **at or below the limit** (≤ 80), and so is the reading
    before it (two in a row, ≤ 150 s apart; the newest ≤ 150 s old). One noisy reading or a
    short compression low does not trigger it.
-2. **IOB ≥ the minimum**, taken from the last loop result (`monitor/iob.json`); if that is
-   older than 15 min or missing, nothing happens.
+2. Only if an IOB minimum is set (> 0 U; default 0 U = not required): **IOB ≥ the minimum**,
+   taken from the last loop result (`monitor/iob.json`); if that is older than 15 min or
+   missing, nothing happens. Settings saved before 2 Dec 2026 (old default 1 U) are moved
+   once to 0 U.
 3. No insulin suspend is running and the pump is not suspended.
 4. **Armed:** after an automatic suspend has ended or was cancelled, a new one starts only
    after a minute reading was **at or above the limit** (e.g. 80) again. This replaces the
