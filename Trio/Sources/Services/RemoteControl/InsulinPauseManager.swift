@@ -225,9 +225,11 @@ import UserNotifications
                 await uploadMarker(
                     "\(AutoInsulinPause.endNotePrefix): replaced by an insulin suspend until \(InsulinPause.timeText(endDate)) (\(source.label))"
                 )
-            } else {
-                await uploadNote("Insulin suspend changed (\(source.label)): until \(InsulinPause.timeText(endDate))")
             }
+            // "N min" lets LoopFollow show the manual suspend bar with its end.
+            await uploadNote(
+                "Insulin suspend changed (\(source.label)): \(minutes) min, until \(InsulinPause.timeText(endDate))"
+            )
             return timed
         }
 
@@ -309,13 +311,13 @@ import UserNotifications
         case .timeUp:
             try await resume(reasonText: "time is up", automatic: automatic)
         case let .glucoseRecovered(mgdl):
-            try await resume(reasonText: "glucose \(mgdl) mg/dL", automatic: automatic)
+            try await resume(reasonText: "glucose \(mgdl) mg/dL", automatic: automatic, glucoseRecovered: true)
         case .noReadings:
             try await resume(reasonText: "no glucose readings for 30 min", automatic: automatic)
         }
     }
 
-    private func resume(reasonText: String, automatic: Bool) async throws {
+    private func resume(reasonText: String, automatic: Bool, glucoseRecovered: Bool = false) async throws {
         guard let pump = currentPumpManager() else {
             reportResumeFailure(PauseError.noPump)
             throw PauseError.noPump
@@ -330,7 +332,7 @@ import UserNotifications
             throw error
         }
         debug(.apsManager, "Insulin suspend: pump resumed (\(reasonText))")
-        finish()
+        finish(glucoseRecovered: glucoseRecovered)
         if automatic { notifyResumed(reasonText) }
         if wasAutomatic {
             await uploadMarker("\(AutoInsulinPause.endNotePrefix): \(reasonText) – insulin delivery resumed")
@@ -339,10 +341,14 @@ import UserNotifications
         }
     }
 
-    private func finish() {
-        // After an automatic suspend: no new one until glucose was at or
-        // above the threshold again, however it ended.
-        if state?.isAutomatic == true { setArmed(false) }
+    /// - Parameter glucoseRecovered: the automatic suspend ended because a
+    ///   reading was at or above the limit. That reading already counts as
+    ///   "back at the limit", so the next two low readings start a new one.
+    private func finish(glucoseRecovered: Bool = false) {
+        // After an automatic suspend that was cancelled, replaced, or ended
+        // without readings: no new one until glucose was at or above the
+        // threshold again.
+        if state?.isAutomatic == true, !glucoseRecovered { setArmed(false) }
         removeNoReadingsNotifications()
         lastError = nil
         setState(nil)

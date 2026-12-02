@@ -544,7 +544,7 @@ the branch stores no credentials of its own.
 | 12 Nov 2026 | `ee1f700` | Bubble "Small line": smaller 5-minute value, two larger minute lines |
 | 12 Nov 2026 | `4b35360` | Bubble mode "Minute value with 5-min footnote" replaces "Small line" |
 | 1 Dec 2026 | `5a02c8f` | Renamed to "insulin suspend". Automatic suspend without fixed time: ends at ≥ 70 mg/dL or after 30 min without readings; re-arm above the limit instead of the 30-min cooldown; red home-screen panel; Nightscout start/end notes for LoopFollow's red bar (with retry) (TestFlight 1.0.2 (72)) |
-| 2 Dec 2026 | – | Automatic suspend starts after two readings **≤** the limit and ends at the first reading **≥** the same limit (default 80 mg/dL instead of 70); insulin suspend settings moved from Adjustments → Overrides to **Settings → Algorithm → Insulin Suspend** |
+| 2 Dec 2026 | – | Automatic suspend starts after two readings **≤** the limit and ends at the first reading **≥** the same limit (default 80 mg/dL instead of 70); insulin suspend settings moved from Adjustments → Overrides to **Settings → Algorithm → Insulin Suspend**. Red home panel also for a manual suspend ("Manual insulin suspend" with end time and countdown); the reading that ends an automatic suspend now re-arms it (before, a second reading ≥ the limit was needed); "Insulin suspend changed" note now includes the minutes |
 | 30 Nov 2026 | `19461c9` | Automatic insulin pause (15.5), remote on/off command, `AutoInsulinPauseTests` |
 | 30 Nov 2026 | `4514b34` | Fix: project file entry for `TrioRemoteControl+InsulinPause.swift` quoted (Xcode could not open the project) |
 | 30 Nov 2026 | `36e489f`, `c8786f5` | Insulin pause (section 15), remote commands for LoopFollow, 2-min grace period for stale pump status, `InsulinPauseTests` |
@@ -615,7 +615,7 @@ stop raises the risk of ketones.
 | `Services/RemoteControl/InsulinPauseManager.swift` | Pump suspend/resume, checks, timer, notifications, Nightscout notes (with retry for the automatic-suspend notes) |
 | `Services/RemoteControl/TrioRemoteControl+InsulinPause.swift` | Remote commands from LoopFollow |
 | `Modules/Adjustments/View/InsulinPauseSection.swift` | Settings UI (`InsulinPauseSection`, shown by `InsulinSuspendSettingsView` in Settings → Algorithm) |
-| `Modules/Home/View/AutoInsulinSuspendBanner.swift` | Red home-screen panel during an automatic suspend |
+| `Modules/Home/View/AutoInsulinSuspendBanner.swift` | Red home-screen panel during every insulin suspend ("Automatic insulin suspend" / "Manual insulin suspend") |
 | `TrioTests/InsulinPauseTests.swift` | `InsulinPauseTests` (14) and `AutoInsulinPauseTests` (12) |
 
 Stored: UserDefaults `InsulinPause.state` (start, end or "until ≥ limit", source, last
@@ -662,12 +662,17 @@ No database change.
 - **Trio home screen:** a **red panel "Automatic insulin suspend"** in the place of the
   override / temp target panel, with "until ≥ 80 mg/dL · since 14:05 · now 64" and a ✕ to
   resume insulin (with confirmation). The override panel comes back when it ends.
+  A **manual** (timed) suspend, started in Trio or from LoopFollow, shows the same red
+  panel as **"Manual insulin suspend"** with "since 14:05 · until 14:35 · 12:40" (countdown).
 - **Nightscout:** note `Automatic insulin suspend started: 76 mg/dL, IOB 1.4 U – until
   glucose ≥ 80 mg/dL` and at the end `Automatic insulin suspend ended: glucose 81 mg/dL –
   insulin delivery resumed`. These fixed prefixes are what the LoopFollow test branch reads.
   If an upload fails, the note is retried on the next CGM readings (max. 6 h).
 - **LoopFollow (test branch):** red bar "Automatic insulin suspend · since 14:05" on the main
-  screen and a red band in the chart for as long as it runs.
+  screen and a red band in the chart for as long as it runs. A manual suspend shows a red bar
+  "Manual insulin suspend · since 14:05 · until 14:35" (from Trio's notes `Insulin suspend
+  started (…): 30 min, until …` / `Insulin suspend changed (…): 45 min, until …`, or from the
+  pump's `PumpSuspend` note).
 - Notification at the start: **"Automatic insulin suspend – 76 mg/dL, IOB 1.4 U. No insulin
   until glucose is back at ≥ 80 mg/dL. Treat the low as usual."**
 
