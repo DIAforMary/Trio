@@ -82,7 +82,7 @@ import Testing
 
     private func automaticState() -> InsulinPause.State {
         var s = InsulinPause.State(startDate: start, endDate: nil, source: .automatic, reason: "76 mg/dL, IOB 1.4 U")
-        s.resumeAtMgdl = 70
+        s.resumeAtMgdl = 80
         s.lastReadingDate = start
         s.lastReadingMgdl = 76
         return s
@@ -94,12 +94,13 @@ import Testing
         #expect(running.remaining(at: start) == nil)
         running.lastReadingDate = start.addingTimeInterval(3 * 3600)
         #expect(InsulinPause.nextAction(state: running, now: start.addingTimeInterval(3 * 3600 + 60), pumpSuspended: true) == .none)
-        #expect(InsulinPause.glucoseAction(state: running, readingDate: start.addingTimeInterval(600), mgdl: 69) == .none)
+        #expect(InsulinPause.glucoseAction(state: running, readingDate: start.addingTimeInterval(600), mgdl: 79) == .none)
     }
 
-    @Test("Automatic suspend ends at ≥ 70 mg/dL") func automaticGlucoseResume() {
+    @Test("Automatic suspend ends at the first reading ≥ 80 mg/dL") func automaticGlucoseResume() {
         let running = automaticState()
-        #expect(InsulinPause.glucoseAction(state: running, readingDate: start.addingTimeInterval(600), mgdl: 70) == .resume(.glucoseRecovered(70)))
+        #expect(InsulinPause.glucoseAction(state: running, readingDate: start.addingTimeInterval(600), mgdl: 79) == .none)
+        #expect(InsulinPause.glucoseAction(state: running, readingDate: start.addingTimeInterval(600), mgdl: 80) == .resume(.glucoseRecovered(80)))
         #expect(InsulinPause.glucoseAction(state: running, readingDate: start.addingTimeInterval(600), mgdl: 95) == .resume(.glucoseRecovered(95)))
         // Readings from before the start do not count.
         #expect(InsulinPause.glucoseAction(state: running, readingDate: start.addingTimeInterval(-60), mgdl: 90) == .none)
@@ -169,12 +170,15 @@ import Testing
         )
     }
 
-    @Test("Defaults: off, 80 mg/dL, IOB 1 U, ends at 70 mg/dL") func defaults() {
+    @Test("Defaults: off, 80 mg/dL, IOB 1 U, ends at the same limit") func defaults() {
         let settings = AutoInsulinPause.Settings()
         #expect(settings.enabled == false)
         #expect(settings.thresholdMgdl == 80)
         #expect(settings.minimumIOB == 1)
-        #expect(AutoInsulinPause.resumeMgdl == 70)
+        #expect(AutoInsulinPause.resumeMgdl(settings) == 80)
+        var custom = settings
+        custom.thresholdMgdl = 70
+        #expect(AutoInsulinPause.resumeMgdl(custom) == 70)
     }
 
     @Test("Two low minute readings and IOB ≥ 1 U: start") func starts() {
@@ -186,9 +190,10 @@ import Testing
         #expect(AutoInsulinPause.decide(context(enabled: false)) == .skip(.disabled))
     }
 
-    @Test("80 mg/dL is not below 80") func threshold() {
-        #expect(AutoInsulinPause.decide(context(latest: 80)) == .skip(.notLow))
-        #expect(AutoInsulinPause.decide(context(latest: 79, previous: 79)) == .start(reason: "79 mg/dL, IOB 1.4 U"))
+    @Test("Two readings ≤ 80 mg/dL start it, 81 does not") func threshold() {
+        #expect(AutoInsulinPause.decide(context(latest: 80, previous: 80)) == .start(reason: "80 mg/dL, IOB 1.4 U"))
+        #expect(AutoInsulinPause.decide(context(latest: 81)) == .skip(.notLow))
+        #expect(AutoInsulinPause.decide(context(latest: 80, previous: 81)) == .skip(.notConfirmed))
     }
 
     @Test("A single low reading is not enough") func needsConfirmation() {

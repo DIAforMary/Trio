@@ -37,7 +37,7 @@ extension TrioRemoteControl {
             "Remote command processed successfully. \(payload.humanReadableDescription())",
             payload: payload,
             customNotificationMessage: enabled
-                ? "Automatic insulin suspend ON (below \(settings.thresholdMgdl) mg/dL, IOB ≥ \(AutoInsulinPause.iobText(settings.minimumIOB)) U, until ≥ \(AutoInsulinPause.resumeMgdl) mg/dL)"
+                ? "Automatic insulin suspend ON (≤ \(settings.thresholdMgdl) mg/dL, IOB ≥ \(AutoInsulinPause.iobText(settings.minimumIOB)) U, until ≥ \(AutoInsulinPause.resumeMgdl(settings)) mg/dL)"
                 : "Automatic insulin suspend OFF"
         )
     }

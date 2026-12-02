@@ -26,6 +26,8 @@ struct AlgorithmSettings: BaseView {
                     Text("Dynamic Settings").navigationLink(to: .dynamicISF, from: self)
                     Text("Target Behavior").navigationLink(to: .targetBehavior, from: self)
                     Text("Additionals").navigationLink(to: .algorithmAdvancedSettings, from: self)
+                    // Fork (libre-1min-display): insulin suspend, moved from Adjustments → Overrides
+                    NavigationLink("Insulin Suspend", destination: InsulinSuspendSettingsView())
                 }
             ).listRowBackground(Color.chart)
         }

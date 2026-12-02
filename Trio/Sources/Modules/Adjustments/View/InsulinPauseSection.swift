@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Fork feature (branch `libre-1min-display`): "Insulin Suspend" section at the
-/// top of Adjustments → Overrides. Suspends the pump for 15 … 120 minutes and
+/// Fork feature (branch `libre-1min-display`): "Insulin Suspend" sections, shown
+/// in Settings → Algorithm → Insulin Suspend (`InsulinSuspendSettingsView`). Suspends the pump for 15 … 120 minutes and
 /// resumes it automatically; plus the automatic insulin suspend settings.
 struct InsulinPauseSection: View {
     @ObservedObject private var manager = InsulinPauseManager.shared
@@ -157,7 +157,7 @@ struct InsulinPauseSection: View {
                     step: 5
                 ) {
                     HStack {
-                        Text("Minute reading below")
+                        Text("Minute reading at or below")
                         Spacer()
                         Text("\(manager.autoSettings.thresholdMgdl) mg/dL").foregroundStyle(.secondary)
                     }
@@ -176,7 +176,7 @@ struct InsulinPauseSection: View {
                 HStack {
                     Text("Ends at")
                     Spacer()
-                    Text("≥ \(AutoInsulinPause.resumeMgdl) mg/dL").foregroundStyle(.secondary)
+                    Text("first reading ≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL").foregroundStyle(.secondary)
                 }
                 if !manager.autoArmed, manager.state?.isAutomatic != true {
                     Text(
@@ -190,7 +190,7 @@ struct InsulinPauseSection: View {
             Text("Automatic Insulin Suspend")
         } footer: {
             Text(
-                "Needs Libre 3 minute readings. Starts the insulin suspend when two minute readings in a row are below the limit and IOB (from the last loop, max. 15 min old) is at least the set amount. No fixed time: insulin resumes as soon as a reading is ≥ \(AutoInsulinPause.resumeMgdl) mg/dL, or after 30 min without readings. After that it only starts again once glucose has been at or above the limit. Shown as a red bar on the home screen and in LoopFollow. Can also be switched on/off and cancelled from LoopFollow. A suspend only stops further insulin: treat lows as usual."
+                "Needs Libre 3 minute readings. Starts the insulin suspend when two minute readings in a row are at or below the limit and IOB (from the last loop, max. 15 min old) is at least the set amount. No fixed time: insulin resumes at the first reading at or above the same limit (≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL), or after 30 min without readings. After that it only starts again once glucose has been at or above the limit. Shown as a red bar on the home screen and in LoopFollow. Can also be switched on/off and cancelled from LoopFollow. A suspend only stops further insulin: treat lows as usual."
             )
         }
     }
@@ -215,5 +215,23 @@ struct InsulinPauseSection: View {
                 actionError = error.localizedDescription
             }
         }
+    }
+}
+
+/// Fork feature (branch `libre-1min-display`): Settings → Algorithm →
+/// "Insulin Suspend" (moved here from Adjustments → Overrides).
+struct InsulinSuspendSettingsView: View {
+    @Environment(\.colorScheme) var colorScheme
+    @Environment(AppState.self) var appState
+
+    var body: some View {
+        Form {
+            InsulinPauseSection()
+                .listRowBackground(Color.chart)
+        }
+        .scrollContentBackground(.hidden)
+        .background(appState.trioBackgroundColor(for: colorScheme))
+        .navigationTitle("Insulin Suspend")
+        .navigationBarTitleDisplayMode(.automatic)
     }
 }

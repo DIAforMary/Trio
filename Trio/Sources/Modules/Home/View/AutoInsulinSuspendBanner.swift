@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Fork feature (branch `libre-1min-display`): red "Automatic insulin suspend"
 /// panel on the home screen, in the place of the override / temp target panel,
-/// for as long as an automatic insulin suspend runs (until glucose ≥ 70 mg/dL).
+/// for as long as an automatic insulin suspend runs (until the first reading ≥ the limit, default 80 mg/dL).
 /// Otherwise shows `fallback` (the original adjustment panel) unchanged.
 struct AutoInsulinSuspendBanner<Fallback: View>: View {
     @ObservedObject private var manager = InsulinPauseManager.shared
@@ -66,7 +66,7 @@ struct AutoInsulinSuspendBanner<Fallback: View>: View {
 
     private func detailText(_ state: InsulinPause.State) -> String {
         var parts = [
-            String(localized: "until ≥ \(state.resumeAtMgdl ?? AutoInsulinPause.resumeMgdl) mg/dL"),
+            String(localized: "until ≥ \(state.resumeAtMgdl ?? AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL"),
             String(localized: "since \(InsulinPause.timeText(state.startDate))")
         ]
         if let mgdl = state.lastReadingMgdl {
