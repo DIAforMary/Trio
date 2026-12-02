@@ -66,7 +66,6 @@ extension Adjustments {
                     List {
                         switch state.selectedTab {
                         case .overrides:
-                            InsulinPauseSection() // Fork (libre-1min-display)
                             overrides()
                         case .tempTargets: tempTargets() }
                     }

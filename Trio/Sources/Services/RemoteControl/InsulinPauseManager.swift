@@ -9,7 +9,7 @@ import UserNotifications
 /// - Start: suspends the pump with the pump manager's own suspend command
 ///   (the same one as "Suspend delivery" in the pump settings).
 /// - End: resumes the pump automatically when the time is up (manual
-///   suspend) or when glucose is back at ≥ 70 mg/dL (automatic suspend; also
+///   suspend) or at the first reading ≥ the threshold (automatic suspend; also
 ///   after 30 min without readings). The check runs on every CGM heartbeat
 ///   and minute reading (also in the background), on a timer while the app is
 ///   open and when the app becomes active.
@@ -98,7 +98,7 @@ import UserNotifications
     }
 
     /// Called by the minute-reading observer (`MinuteGlucoseExporter`) for every
-    /// live Libre 3 reading. Ends an automatic suspend at ≥ 70 mg/dL and
+    /// live Libre 3 reading. Ends an automatic suspend at the first reading ≥ the threshold and
     /// decides about starting one.
     nonisolated static func minuteReading(id: String, date: Date, mgdl: Int) {
         Task { @MainActor in
@@ -124,7 +124,7 @@ import UserNotifications
             await uploadNote(
                 "Automatic insulin suspend turned \(clamped.enabled ? "ON" : "OFF") (\(source.label))"
                     + (clamped.enabled
-                        ? ": below \(clamped.thresholdMgdl) mg/dL with IOB ≥ \(AutoInsulinPause.iobText(clamped.minimumIOB)) U, until ≥ \(AutoInsulinPause.resumeMgdl) mg/dL"
+                        ? ": ≤ \(clamped.thresholdMgdl) mg/dL with IOB ≥ \(AutoInsulinPause.iobText(clamped.minimumIOB)) U, until ≥ \(AutoInsulinPause.resumeMgdl(clamped)) mg/dL"
                         : "")
             )
         }
@@ -140,7 +140,7 @@ import UserNotifications
         let armed = AutoInsulinPause.armed(current: autoArmed, readingMgdl: reading.mgdl, settings: autoSettings)
         if armed != autoArmed { setArmed(armed) }
 
-        // A running automatic suspend: note the reading, end it at ≥ 70 mg/dL.
+        // A running automatic suspend: note the reading, end it at the first reading ≥ the threshold.
         if var running = state, running.isAutomatic, reading.date > running.startDate {
             running.lastReadingDate = reading.date
             running.lastReadingMgdl = reading.mgdl
@@ -177,7 +177,7 @@ import UserNotifications
                     id: NotificationID.autoStarted,
                     title: String(localized: "Automatic insulin suspend"),
                     body: String(
-                        localized: "\(reason). No insulin until glucose is back at \(AutoInsulinPause.resumeMgdl) mg/dL. Treat the low as usual."
+                        localized: "\(reason). No insulin until glucose is back at ≥ \(AutoInsulinPause.resumeMgdl(autoSettings)) mg/dL. Treat the low as usual."
                     ),
                     at: nil
                 )
@@ -185,7 +185,7 @@ import UserNotifications
                 debug(.apsManager, "Automatic insulin suspend could not start: \(error)")
             }
         case let .skip(why):
-            if reading.mgdl < autoSettings.thresholdMgdl {
+            if reading.mgdl <= autoSettings.thresholdMgdl {
                 debug(.apsManager, "Automatic insulin suspend not started: \(why)")
             }
         }
@@ -244,7 +244,7 @@ import UserNotifications
         return newState
     }
 
-    /// Starts an automatic suspend without fixed end (ends at ≥ 70 mg/dL).
+    /// Starts an automatic suspend without fixed end (ends at the first reading ≥ the threshold).
     private func startAutomatic(reason: String, readingDate: Date, mgdl: Int) async throws {
         guard let pump = currentPumpManager() else { throw PauseError.noPump }
         if pumpSuspended(pump) == true { throw PauseError.alreadySuspended }
@@ -252,14 +252,14 @@ import UserNotifications
         try await suspendPump(pump)
 
         var newState = InsulinPause.State(startDate: now, endDate: nil, source: .automatic, reason: reason)
-        newState.resumeAtMgdl = AutoInsulinPause.resumeMgdl
+        newState.resumeAtMgdl = AutoInsulinPause.resumeMgdl(autoSettings)
         newState.lastReadingDate = max(readingDate, now)
         newState.lastReadingMgdl = mgdl
         setState(newState)
         scheduleNoReadingsNotifications(for: newState)
         debug(.apsManager, "Automatic insulin suspend started: \(reason)")
         await uploadMarker(
-            "\(AutoInsulinPause.startNotePrefix): \(reason) – until glucose ≥ \(AutoInsulinPause.resumeMgdl) mg/dL"
+            "\(AutoInsulinPause.startNotePrefix): \(reason) – until glucose ≥ \(AutoInsulinPause.resumeMgdl(autoSettings)) mg/dL"
         )
     }
 

@@ -4,7 +4,7 @@ import Foundation
 ///
 /// Suspends the pump and resumes it automatically:
 /// - manual (Trio or LoopFollow): after a chosen time (max. 2 h),
-/// - automatic: as soon as glucose is back at ≥ 70 mg/dL (no fixed time), or
+/// - automatic: at the first reading ≥ the threshold, default 80 mg/dL (no fixed time), or
 ///   after 30 min without any glucose reading (safety fallback).
 /// This file holds the rules only (no pump access), so they can be
 /// unit-tested. The pump commands live in `InsulinPauseManager`.
@@ -171,8 +171,9 @@ enum InsulinPause {
 /// Fork feature (branch `libre-1min-display`): automatic insulin suspend.
 ///
 /// Starts an insulin suspend when two Libre 3 minute readings in a row are
-/// below the threshold and Trio's IOB is at least the minimum. It has no
-/// fixed duration: it ends when glucose is back at ≥ 70 mg/dL (or after 30 min
+/// at or below the threshold (default 80 mg/dL) and Trio's IOB is at least the
+/// minimum. It has no fixed duration: it ends at the first reading at or above
+/// the threshold (or after 30 min
 /// without readings). After it ended (or was cancelled), a new automatic
 /// suspend is only possible once glucose has been at or above the threshold
 /// again ("re-arm"). Off by default; can be switched on and off in Trio and
@@ -192,8 +193,11 @@ enum AutoInsulinPause {
         static let minimumIOBRange: ClosedRange<Decimal> = 0.5 ... 3
     }
 
-    /// An automatic suspend ends when a reading at or above this arrives.
-    static let resumeMgdl = 70
+    /// An automatic suspend ends at the first reading at or above this,
+    /// which is the same limit that starts it (default 80 mg/dL).
+    static func resumeMgdl(_ settings: Settings) -> Int {
+        settings.thresholdMgdl
+    }
     /// IOB older than this is not trusted (no loop for 15 min).
     static let maximumIOBAge: TimeInterval = 15 * 60
     /// Two readings count as "in a row" if at most this far apart, and the
@@ -244,11 +248,11 @@ enum AutoInsulinPause {
 
     static func decide(_ c: Context) -> Decision {
         guard c.settings.enabled else { return .skip(.disabled) }
-        guard c.latest.mgdl < c.settings.thresholdMgdl else { return .skip(.notLow) }
+        guard c.latest.mgdl <= c.settings.thresholdMgdl else { return .skip(.notLow) }
         guard c.now.timeIntervalSince(c.latest.date) <= maximumReadingGap else { return .skip(.readingTooOld) }
         guard let previous = c.previous,
               previous.id != c.latest.id,
-              previous.mgdl < c.settings.thresholdMgdl,
+              previous.mgdl <= c.settings.thresholdMgdl,
               c.latest.date > previous.date,
               c.latest.date.timeIntervalSince(previous.date) <= maximumReadingGap
         else { return .skip(.notConfirmed) }
