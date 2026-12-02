@@ -1,8 +1,10 @@
 import SwiftUI
 
-/// Fork feature (branch `libre-1min-display`): red "Automatic insulin suspend"
-/// panel on the home screen, in the place of the override / temp target panel,
-/// for as long as an automatic insulin suspend runs (until the first reading ≥ the limit, default 80 mg/dL).
+/// Fork feature (branch `libre-1min-display`): red insulin suspend panel on the
+/// home screen, in the place of the override / temp target panel, for as long
+/// as an insulin suspend runs:
+/// - "Automatic insulin suspend" until the first reading ≥ the limit (default 80 mg/dL),
+/// - "Manual insulin suspend" (started in Trio or from LoopFollow) until its end time.
 /// Otherwise shows `fallback` (the original adjustment panel) unchanged.
 struct AutoInsulinSuspendBanner<Fallback: View>: View {
     @ObservedObject private var manager = InsulinPauseManager.shared
@@ -14,7 +16,7 @@ struct AutoInsulinSuspendBanner<Fallback: View>: View {
     }
 
     var body: some View {
-        if let state = manager.state, state.isAutomatic {
+        if let state = manager.state {
             panel(state)
         } else {
             fallback()
@@ -31,14 +33,16 @@ struct AutoInsulinSuspendBanner<Fallback: View>: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text("Automatic insulin suspend")
+                Text(state.isAutomatic ? "Automatic insulin suspend" : "Manual insulin suspend")
                     .font(.subheadline).fontWeight(.semibold)
                     .foregroundStyle(Color.red)
-                Text(detailText(state))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(detailText(state, now: context.date))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             }
 
             Spacer()
@@ -60,11 +64,25 @@ struct AutoInsulinSuspendBanner<Fallback: View>: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Ends the automatic insulin suspend. It starts again only after glucose has been at or above the limit.")
+            if state.isAutomatic {
+                Text("Ends the automatic insulin suspend. It starts again only after glucose has been at or above the limit.")
+            } else {
+                Text("Ends the manual insulin suspend now.")
+            }
         }
     }
 
-    private func detailText(_ state: InsulinPause.State) -> String {
+    private func detailText(_ state: InsulinPause.State, now: Date) -> String {
+        guard state.isAutomatic else {
+            var parts = [String(localized: "since \(InsulinPause.timeText(state.startDate))")]
+            if let endDate = state.endDate {
+                parts.append(String(localized: "until \(InsulinPause.timeText(endDate))"))
+                if let remaining = state.remaining(at: now), remaining > 0 {
+                    parts.append(InsulinPause.remainingText(remaining))
+                }
+            }
+            return parts.joined(separator: " · ")
+        }
         var parts = [
             String(localized: "until ≥ \(state.resumeAtMgdl ?? AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL"),
             String(localized: "since \(InsulinPause.timeText(state.startDate))")
