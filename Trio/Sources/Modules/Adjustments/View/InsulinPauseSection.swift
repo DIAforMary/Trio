@@ -164,13 +164,18 @@ struct InsulinPauseSection: View {
                 }
                 Stepper(
                     value: autoMinimumIOB,
-                    in: 0.5 ... 3,
+                    in: 0 ... 3,
                     step: 0.5
                 ) {
                     HStack {
                         Text("and IOB at least")
                         Spacer()
-                        Text("\(AutoInsulinPause.iobText(manager.autoSettings.minimumIOB)) U").foregroundStyle(.secondary)
+                        Text(
+                            manager.autoSettings.usesIOB
+                                ? "\(AutoInsulinPause.iobText(manager.autoSettings.minimumIOB)) U"
+                                : String(localized: "not required")
+                        )
+                        .foregroundStyle(.secondary)
                     }
                 }
                 HStack {
@@ -190,7 +195,7 @@ struct InsulinPauseSection: View {
             Text("Automatic Insulin Suspend")
         } footer: {
             Text(
-                "Needs Libre 3 minute readings. Starts the insulin suspend when two minute readings in a row are at or below the limit and IOB (from the last loop, max. 15 min old) is at least the set amount. No fixed time: insulin resumes at the first reading at or above the same limit (≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL), or after 30 min without readings. After that it only starts again once glucose has been at or above the limit. Shown as a red bar on the home screen and in LoopFollow. Can also be switched on/off and cancelled from LoopFollow. A suspend only stops further insulin: treat lows as usual."
+                "Needs Libre 3 minute readings. Starts the insulin suspend when two minute readings in a row are at or below the limit. Optional: also require IOB (from the last loop, max. 15 min old) of at least the set amount; 0 U = not required (default). No fixed time: insulin resumes at the first reading at or above the same limit (≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL), or after 30 min without readings. After that it only starts again once glucose has been at or above the limit. Shown as a red bar on the home screen and in LoopFollow. Can also be switched on/off and cancelled from LoopFollow. A suspend only stops further insulin: treat lows as usual."
             )
         }
     }

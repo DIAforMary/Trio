@@ -171,8 +171,8 @@ enum InsulinPause {
 /// Fork feature (branch `libre-1min-display`): automatic insulin suspend.
 ///
 /// Starts an insulin suspend when two Libre 3 minute readings in a row are
-/// at or below the threshold (default 80 mg/dL) and Trio's IOB is at least the
-/// minimum. It has no fixed duration: it ends at the first reading at or above
+/// at or below the threshold (default 80 mg/dL). Optionally also requires
+/// Trio's IOB to be at least a minimum (default 0 U = no IOB condition). It has no fixed duration: it ends at the first reading at or above
 /// the threshold (or after 30 min
 /// without readings). After it ended (or was cancelled), a new automatic
 /// suspend is only possible once glucose has been at or above the threshold
@@ -187,10 +187,22 @@ enum AutoInsulinPause {
     struct Settings: Codable, Equatable {
         var enabled = false
         var thresholdMgdl = 80
-        var minimumIOB: Decimal = 1
+        /// 0 = no IOB condition (default): two low readings are enough.
+        var minimumIOB: Decimal = 0
+        /// Settings saved before 2 Dec 2026 have none; they had IOB ≥ 1 U as
+        /// default and are moved once to the new default 0 U.
+        var revision: Int? = Settings.currentRevision
 
+        static let currentRevision = 2
         static let thresholdRange = 60 ... 100
-        static let minimumIOBRange: ClosedRange<Decimal> = 0.5 ... 3
+        static let minimumIOBRange: ClosedRange<Decimal> = 0 ... 3
+
+        var usesIOB: Bool { minimumIOB > 0 }
+    }
+
+    /// " with IOB ≥ 1.0 U", or "" when there is no IOB condition.
+    static func iobRuleText(_ settings: Settings) -> String {
+        settings.usesIOB ? " with IOB ≥ \(iobText(settings.minimumIOB)) U" : ""
     }
 
     /// An automatic suspend ends at the first reading at or above this,
@@ -259,11 +271,18 @@ enum AutoInsulinPause {
         guard !c.pauseRunning else { return .skip(.alreadyPaused) }
         guard c.pumpSuspended != true else { return .skip(.pumpSuspended) }
         guard c.armed else { return .skip(.notRearmed) }
-        guard let iob = c.iob, let iobDate = c.iobDate,
-              abs(c.now.timeIntervalSince(iobDate)) <= maximumIOBAge
-        else { return .skip(.iobUnknownOrStale) }
-        guard iob >= c.settings.minimumIOB else { return .skip(.iobTooLow) }
-        return .start(reason: "\(c.latest.mgdl) mg/dL, IOB \(iobText(iob)) U")
+        var freshIOB: Decimal?
+        if let iob = c.iob, let iobDate = c.iobDate, abs(c.now.timeIntervalSince(iobDate)) <= maximumIOBAge {
+            freshIOB = iob
+        }
+        if c.settings.usesIOB {
+            guard let iob = freshIOB else { return .skip(.iobUnknownOrStale) }
+            guard iob >= c.settings.minimumIOB else { return .skip(.iobTooLow) }
+        }
+        if let iob = freshIOB {
+            return .start(reason: "\(c.latest.mgdl) mg/dL, IOB \(iobText(iob)) U")
+        }
+        return .start(reason: "\(c.latest.mgdl) mg/dL")
     }
 
     /// Re-arms once a reading is at or above the threshold.
@@ -285,8 +304,13 @@ enum AutoInsulinPause {
 
     static func loadSettings(from defaults: UserDefaults = .standard) -> Settings {
         guard let data = defaults.data(forKey: Keys.settings),
-              let settings = try? JSONDecoder().decode(Settings.self, from: data)
+              var settings = try? JSONDecoder().decode(Settings.self, from: data)
         else { return Settings() }
+        if settings.revision == nil {
+            // Saved with the old default "IOB ≥ 1 U": move to the new default (no IOB condition).
+            settings.minimumIOB = 0
+            settings.revision = Settings.currentRevision
+        }
         return clamped(settings)
     }
 
