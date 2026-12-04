@@ -147,17 +147,6 @@ struct InsulinPauseSection: View {
         )
     }
 
-    private var autoBolusHold: Binding<Int> {
-        Binding(
-            get: { manager.autoSettings.bolusHoldMinutes },
-            set: { value in
-                var settings = manager.autoSettings
-                settings.bolusHold = value
-                Task { @MainActor in await manager.updateAutoSettings(settings, source: .trio) }
-            }
-        )
-    }
-
     private var automaticSection: some View {
         Section {
             Toggle("Automatic insulin suspend", isOn: autoEnabled)
@@ -189,35 +178,19 @@ struct InsulinPauseSection: View {
                         .foregroundStyle(.secondary)
                     }
                 }
-                Stepper(
-                    value: autoBolusHold,
-                    in: AutoInsulinPause.Settings.bolusHoldRange,
-                    step: 15
-                ) {
-                    HStack {
-                        Text("Pause after manual bolus")
-                        Spacer()
-                        Text(
-                            manager.autoSettings.bolusHoldMinutes > 0
-                                ? "\(manager.autoSettings.bolusHoldMinutes) min"
-                                : String(localized: "off")
-                        )
-                        .foregroundStyle(.secondary)
-                    }
-                }
-                if let hold = manager.bolusHoldUntil, hold > Date() {
-                    Text("Paused after a manual bolus until \(InsulinPause.timeText(hold)).")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                }
                 HStack {
                     Text("Ends at")
                     Spacer()
                     Text("first reading ≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL").foregroundStyle(.secondary)
                 }
+                if let decision = manager.lastDecision {
+                    Text("Last low reading: \(decision)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 if !manager.autoArmed, manager.state?.isAutomatic != true {
                     Text(
-                        "Waiting for glucose ≥ \(manager.autoSettings.thresholdMgdl) mg/dL before it can start again."
+                        "Waiting for glucose ≥ \(manager.autoSettings.thresholdMgdl) mg/dL before it can start again (the last automatic suspend was ended by hand)."
                     )
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -227,7 +200,7 @@ struct InsulinPauseSection: View {
             Text("Automatic Insulin Suspend")
         } footer: {
             Text(
-                "Needs Libre 3 minute readings. Starts the insulin suspend when two minute readings in a row are at or below the limit. Optional: also require IOB (from the last loop, max. 15 min old) of at least the set amount; 0 U = not required (default). No fixed time: insulin resumes at the first reading at or above the same limit (≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL), or after 30 min without readings. A manual bolus (Trio, Watch, Shortcuts, LoopFollow) ends a running automatic suspend so the bolus is delivered, and pauses the automatic suspend for the set time (default 60 min; off = only while the bolus is delivered). It never starts while the pump delivers a bolus. After that it only starts again once glucose has been at or above the limit. Shown as a red bar on the home screen and in LoopFollow. Can also be switched on/off and cancelled from LoopFollow. A suspend only stops further insulin: treat lows as usual."
+                "Needs Libre 3 minute readings. Starts the insulin suspend when two minute readings in a row are at or below the limit. Optional: also require IOB (from the last loop, max. 15 min old) of at least the set amount; 0 U = not required (default). No fixed time: insulin resumes at the first reading at or above the same limit (≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL), or after 30 min without readings. A manual bolus (Trio, Watch, Shortcuts, LoopFollow) always goes through: a running automatic suspend is ended for it, and none starts while the bolus is delivered. Afterwards it starts again with the next two readings at or below the limit. Only after you end it by hand (Resume, or in the pump settings) does it wait until glucose has been at or above the limit. Shown as a red bar on the home screen and in LoopFollow. Can also be switched on/off and cancelled from LoopFollow. A suspend only stops further insulin: treat lows as usual."
             )
         }
     }

@@ -547,6 +547,7 @@ the branch stores no credentials of its own.
 | 2 Dec 2026 | – | Automatic suspend starts after two readings **≤** the limit and ends at the first reading **≥** the same limit (default 80 mg/dL instead of 70); insulin suspend settings moved from Adjustments → Overrides to **Settings → Algorithm → Insulin Suspend**. IOB condition now optional, default 0 U (= two readings ≤ the limit are enough; existing settings moved to 0 U once, can be set again in the GUI). Red home panel also for a manual suspend ("Manual insulin suspend" with end time and countdown); the reading that ends an automatic suspend now re-arms it (before, a second reading ≥ the limit was needed); "Insulin suspend changed" note now includes the minutes |
 | 4 Dec 2026 | – | Manual bolus: a manual bolus ends a running automatic suspend and pauses the automatic suspend for a set time (default 60 min, 0–180, off possible); no automatic start while the pump delivers a bolus; pause taken back if the bolus fails; Nightscout notes; 5 new tests |
 | 4 Dec 2026 | – | Manual suspend notes (started/changed/ended) are retried like the automatic ones (max. 6 h, in order), so LoopFollow's red "Manual insulin suspend" bar also appears after a short loss of internet |
+| 4 Dec 2026 | – | Revised: bolus hook moved before the "pump suspended" check (bolus during an automatic suspend now goes through); 60-min pause after a bolus and its note removed; readings up to 5.5 min apart count as in a row; stays armed after 30 min without readings and after a timed suspend on top; last reading kept across restarts; "Last low reading" diagnostics in the settings; 37 suspend tests |
 | 30 Nov 2026 | `19461c9` | Automatic insulin pause (15.5), remote on/off command, `AutoInsulinPauseTests` |
 | 30 Nov 2026 | `4514b34` | Fix: project file entry for `TrioRemoteControl+InsulinPause.swift` quoted (Xcode could not open the project) |
 | 30 Nov 2026 | `36e489f`, `c8786f5` | Insulin pause (section 15), remote commands for LoopFollow, 2-min grace period for stale pump status, `InsulinPauseTests` |
@@ -633,7 +634,6 @@ No database change.
 | Automatic insulin suspend | Off | On/Off (also from LoopFollow) |
 | Minute reading at or below | 80 mg/dL | 60–100 mg/dL, steps of 5 |
 | and IOB at least | 0 U = not required | 0–3 U, steps of 0.5 |
-| Pause after manual bolus | 60 min | 0 (off) – 180 min, steps of 15 |
 | Ends at | first reading ≥ the same limit (80 mg/dL) | follows the limit, **no fixed duration** |
 
 **Start (all must be true):**
@@ -651,22 +651,37 @@ No database change.
    former 30-min cooldown. Since a suspend ends at a reading ≥ the limit, it is armed again
    right after a normal end; after a cancel while low it waits for a reading ≥ the limit.
    After a manual (timed) suspend the automatic one stays armed.
-5. **No manual bolus pause:** not within the set time (default 60 min) after a manual bolus.
-6. **No bolus being delivered:** the pump reports no bolus in progress (any bolus,
-   also an SMB or one given on the pump), because suspending would cancel it.
+5. **No bolus being delivered:** no manual bolus on its way to the pump, and the pump reports
+   no bolus in progress (any bolus, also an SMB), because suspending would cancel it.
 
-**Manual bolus (4 Dec 2026).** Every manual bolus (Trio bolus screen, quick picks, Apple
-Watch, Shortcuts, remote bolus from LoopFollow) goes through `APSManager.enactBolus`, which
-calls `InsulinPauseManager.prepareForManualBolus` right before the bolus is sent:
+Two readings count as "in a row" if they are at most **5.5 min** apart (Bluetooth often drops
+a minute or two; until 4 Dec it was 2.5 min, which could keep it from starting with a weak
+connection). The newest reading must be at most 2.5 min old. The last reading is stored, so
+the first reading after a Trio restart can already be the second in a row.
 
-- the automatic suspend is paused for the set time (an earlier, longer pause is kept);
-  Nightscout note "Automatic insulin suspend paused: manual bolus 4.50 U, until 08:15";
-- a **running automatic suspend is ended** first (pump resumed, end note "…ended: manual
-  bolus 4.50 U – insulin delivery resumed", LoopFollow's red bar goes); it stays armed, so it
-  can start again after the pause if glucose is still low;
+**Armed again:** only after a person ended an automatic suspend on purpose (Resume in Trio or
+LoopFollow, or resumed in the pump settings) does it wait for a reading ≥ the limit. After all
+other ends (glucose recovered, 30 min without readings, manual bolus, replaced by a timed
+suspend) the next two low readings start it again. Until 4 Dec "30 min without readings" and
+"replaced by a timed suspend" also locked it, which could explain a missed start.
+
+**Last low reading** in the settings shows the last decision, e.g. "12:01 · 78 mg/dL · not
+started: waiting for a second low reading", to explain a missed start.
+
+**Manual bolus (4 Dec 2026, revised).** Every manual bolus (Trio bolus screen, quick picks,
+Apple Watch, Shortcuts, remote bolus from LoopFollow) goes through `APSManager.enactBolus`,
+which calls `InsulinPauseManager.prepareForManualBolus` **before** Trio's own "pump
+suspended" check (in build 75 the hook came after that check, so a bolus during an automatic
+suspend was still refused):
+
+- a **running automatic suspend is ended** (pump resumed, end note "…ended: manual bolus
+  4.50 U – insulin delivery resumed", LoopFollow's red bar goes);
+- no automatic suspend starts until the bolus has been handed to the pump
+  (`manualBolusFinished`, + 20 s) and while the pump reports the bolus in progress;
+- **no pause afterwards**: if glucose is still at or below the limit, the next two readings
+  start a new automatic suspend (build 75's 60-min pause and its Nightscout note are removed);
 - a running **manual (timed) suspend is not touched**: the bolus fails as before ("pump
-  suspended"), resume first;
-- if the bolus fails, the pause is taken back.
+  suspended"), resume first.
 
 **End (whichever comes first):**
 
@@ -677,7 +692,7 @@ calls `InsulinPauseManager.prepareForManualBolus` right before the bolus is sent
 | "Resume insulin" in Trio (red panel or Settings → Algorithm → Insulin Suspend) or "Resume Insulin Now" in LoopFollow | Resumed at once |
 | Pump resumed in the pump settings | Suspend cleared |
 | A timed suspend is started on top | Becomes a timed suspend |
-| A **manual bolus** | Trio resumes the pump before the bolus, then the pause after a manual bolus applies |
+| A **manual bolus** | Trio resumes the pump before the bolus; afterwards the normal start rules apply |
 
 **Display:**
 

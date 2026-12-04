@@ -36,10 +36,11 @@ import UserNotifications
     /// `false` after an automatic suspend ended, until glucose was at or above
     /// the threshold again.
     @Published private(set) var autoArmed = AutoInsulinPause.loadArmed()
-    /// Automatic suspend paused after a manual bolus until this time.
-    @Published private(set) var bolusHoldUntil = AutoInsulinPause.loadBolusHold()
-    /// Pause in effect before the current manual bolus (restored if it fails).
-    private var bolusHoldBeforeBolus: Date?
+    /// The last decision about a low reading, e.g. "12:01 · 78 mg/dL · started",
+    /// shown in the settings so a missed start can be explained.
+    @Published private(set) var lastDecision: String?
+    /// No automatic start until this time: a manual bolus is on its way to the pump.
+    private var manualBolusUntil: Date?
 
     enum PauseError: LocalizedError {
         case noPump
@@ -83,6 +84,8 @@ import UserNotifications
 
     private init() {
         state = InsulinPause.loadState()
+        latestReading = AutoInsulinPause.loadLastReading()
+        UserDefaults.standard.removeObject(forKey: AutoInsulinPause.Keys.legacyBolusHoldUntil)
         activeObserver = Foundation.NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil,
@@ -132,7 +135,7 @@ import UserNotifications
             await uploadNote(
                 "Automatic insulin suspend turned \(clamped.enabled ? "ON" : "OFF") (\(source.label))"
                     + (clamped.enabled
-                        ? ": ≤ \(clamped.thresholdMgdl) mg/dL\(AutoInsulinPause.iobRuleText(clamped)), until ≥ \(AutoInsulinPause.resumeMgdl(clamped)) mg/dL, paused \(clamped.bolusHoldMinutes) min after a manual bolus"
+                        ? ": ≤ \(clamped.thresholdMgdl) mg/dL\(AutoInsulinPause.iobRuleText(clamped)), until ≥ \(AutoInsulinPause.resumeMgdl(clamped)) mg/dL"
                         : "")
             )
         }
@@ -143,6 +146,7 @@ import UserNotifications
         guard reading.id != latestReading?.id else { return }
         previousReading = latestReading
         latestReading = reading
+        AutoInsulinPause.saveLastReading(reading)
 
         // Re-arm once glucose is at or above the threshold.
         let armed = AutoInsulinPause.armed(current: autoArmed, readingMgdl: reading.mgdl, settings: autoSettings)
@@ -164,7 +168,14 @@ import UserNotifications
             return
         }
 
-        guard autoSettings.enabled, !isBusy else { return }
+        guard autoSettings.enabled else { return }
+        guard !isBusy else {
+            if reading.mgdl <= autoSettings.thresholdMgdl {
+                lastDecision = "\(InsulinPause.timeText(reading.date)) · \(reading.mgdl) mg/dL · " + String(localized: "pump busy, next reading decides")
+            }
+            return
+        }
+        let now = Date()
         let (iob, iobDate) = currentIOB()
         let context = AutoInsulinPause.Context(
             settings: autoSettings,
@@ -172,17 +183,18 @@ import UserNotifications
             previous: previousReading,
             iob: iob,
             iobDate: iobDate,
-            now: Date(),
+            now: now,
             pauseRunning: state != nil,
             pumpSuspended: currentPumpManager().flatMap { pumpSuspended($0) },
             armed: autoArmed,
-            bolusHoldUntil: bolusHoldUntil,
+            manualBolusPending: (manualBolusUntil ?? .distantPast) > now,
             bolusInProgress: currentPumpManager().map { bolusInProgress($0) } ?? false
         )
         switch AutoInsulinPause.decide(context) {
         case let .start(reason):
             do {
                 try await startAutomatic(reason: reason, readingDate: reading.date, mgdl: reading.mgdl)
+                lastDecision = "\(InsulinPause.timeText(reading.date)) · \(reading.mgdl) mg/dL · " + String(localized: "started")
                 notify(
                     id: NotificationID.autoStarted,
                     title: String(localized: "Automatic insulin suspend"),
@@ -193,27 +205,31 @@ import UserNotifications
                 )
             } catch {
                 debug(.apsManager, "Automatic insulin suspend could not start: \(error)")
+                lastDecision = "\(InsulinPause.timeText(reading.date)) · \(reading.mgdl) mg/dL · "
+                    + String(localized: "could not start: \(error.localizedDescription)")
             }
         case let .skip(why):
             if reading.mgdl <= autoSettings.thresholdMgdl {
                 debug(.apsManager, "Automatic insulin suspend not started: \(why)")
+                lastDecision = "\(InsulinPause.timeText(reading.date)) · \(reading.mgdl) mg/dL · "
+                    + String(localized: "not started: \(AutoInsulinPause.text(why, settings: autoSettings))")
             }
         }
     }
 
     // MARK: - Manual bolus
 
-    /// Called by `APSManager.enactBolus` right before a manual bolus (not an
-    /// SMB) is sent to the pump, from Trio, the Watch, Shortcuts or LoopFollow.
-    /// - Pauses the automatic suspend for the set time (default 60 min).
-    /// - Ends a running automatic suspend, so the pump can deliver the bolus.
-    ///   A manual (timed) suspend is left alone: the user chose it.
+    /// Called by `APSManager.enactBolus` before a manual bolus (not an SMB),
+    /// from Trio, the Watch, Shortcuts or LoopFollow, and before Trio's own
+    /// "pump suspended" check.
+    /// - A running automatic suspend is ended, so the bolus is delivered.
+    /// - No automatic suspend starts until the bolus is delivered
+    ///   (`manualBolusFinished`, then the pump's own "bolus in progress").
+    ///   Afterwards the normal rules apply: if glucose is still at or below
+    ///   the limit, the next two readings start a new suspend.
+    /// - A manual (timed) suspend is left alone: the user chose it.
     func prepareForManualBolus(units: Double) async {
-        let now = Date()
-        bolusHoldBeforeBolus = bolusHoldUntil
-        let until = AutoInsulinPause.bolusHoldEnd(now: now, settings: autoSettings)
-        // Never shorten a pause that is still running from an earlier bolus.
-        if let until, until > (bolusHoldUntil ?? .distantPast) { setBolusHold(until) }
+        manualBolusUntil = .distantFuture
         let amount = String(format: "%.2f", units)
 
         // A suspend or resume command may be on its way: wait for it (max. 30 s).
@@ -229,7 +245,8 @@ import UserNotifications
                 try await resumeDelivery(pump)
                 isBusy = false
                 debug(.apsManager, "Automatic insulin suspend ended for a manual bolus of \(amount) U")
-                finish(keepArmed: true)
+                finish(end: .manualBolus)
+                lastDecision = String(localized: "\(InsulinPause.timeText(Date())) · ended for a manual bolus of \(amount) U")
                 Task { @MainActor in
                     await self.uploadMarker(
                         "\(AutoInsulinPause.endNotePrefix): manual bolus \(amount) U – insulin delivery resumed"
@@ -240,25 +257,13 @@ import UserNotifications
                 reportResumeFailure(error)
             }
         }
-
-        if autoSettings.enabled, let hold = bolusHoldUntil, hold > now {
-            debug(.apsManager, "Automatic insulin suspend paused after manual bolus until \(hold)")
-            Task { @MainActor in
-                await self.uploadNote(
-                    "Automatic insulin suspend paused: manual bolus \(amount) U, until \(InsulinPause.timeText(hold))"
-                )
-            }
-        }
     }
 
-    /// The manual bolus failed: the pause it set is taken back.
-    func manualBolusFailed() {
-        setBolusHold(bolusHoldBeforeBolus)
-    }
-
-    private func setBolusHold(_ until: Date?) {
-        bolusHoldUntil = until
-        AutoInsulinPause.saveBolusHold(until)
+    /// The manual bolus was handed to the pump (or failed). The pump reports
+    /// the delivery itself as "bolus in progress"; a short grace covers the
+    /// moment until it does.
+    func manualBolusFinished() {
+        manualBolusUntil = Date().addingTimeInterval(20)
     }
 
     /// IOB from the newest loop result (monitor/iob.json) with its time.
@@ -291,7 +296,8 @@ import UserNotifications
             removeNoReadingsNotifications()
             scheduleEndNotification(for: timed)
             if wasAutomatic {
-                setArmed(false)
+                // Stays armed (`staysArmed(after: .replacedByTimedSuspend)`): when
+                // the timed suspend is over, the next two low readings start one again.
                 await uploadMarker(
                     "\(AutoInsulinPause.endNotePrefix): replaced by an insulin suspend until \(InsulinPause.timeText(endDate)) (\(source.label))"
                 )
@@ -351,7 +357,7 @@ import UserNotifications
     /// Ends the suspend now and resumes the pump.
     func resumeNow(source: InsulinPause.Source) async throws {
         guard state != nil else { throw PauseError.notActive }
-        try await resume(reasonText: "ended early (\(source.label))", automatic: false)
+        try await resume(reasonText: "ended early (\(source.label))", automatic: false, end: .userResumed)
     }
 
     // MARK: - Checking
@@ -365,7 +371,7 @@ import UserNotifications
         case .forget:
             debug(.apsManager, "Insulin suspend: pump delivers again, suspend cleared")
             let wasAutomatic = state?.isAutomatic == true
-            finish()
+            finish(end: .pumpResumedOutside)
             if wasAutomatic {
                 await uploadMarker("\(AutoInsulinPause.endNotePrefix): pump was resumed outside Trio's insulin suspend")
             } else {
@@ -379,15 +385,17 @@ import UserNotifications
     private func resume(_ why: InsulinPause.ResumeReason, automatic: Bool) async throws {
         switch why {
         case .timeUp:
-            try await resume(reasonText: "time is up", automatic: automatic)
+            try await resume(reasonText: "time is up", automatic: automatic, end: nil)
         case let .glucoseRecovered(mgdl):
-            try await resume(reasonText: "glucose \(mgdl) mg/dL", automatic: automatic, glucoseRecovered: true)
+            try await resume(reasonText: "glucose \(mgdl) mg/dL", automatic: automatic, end: .glucoseRecovered)
         case .noReadings:
-            try await resume(reasonText: "no glucose readings for 30 min", automatic: automatic)
+            try await resume(reasonText: "no glucose readings for 30 min", automatic: automatic, end: .noReadings)
         }
     }
 
-    private func resume(reasonText: String, automatic: Bool, glucoseRecovered: Bool = false) async throws {
+    /// - Parameter end: why an automatic suspend ends (decides whether it can
+    ///   start again with the next low readings); `nil` for a timed suspend.
+    private func resume(reasonText: String, automatic: Bool, end: AutoInsulinPause.EndKind?) async throws {
         guard let pump = currentPumpManager() else {
             reportResumeFailure(PauseError.noPump)
             throw PauseError.noPump
@@ -402,7 +410,7 @@ import UserNotifications
             throw error
         }
         debug(.apsManager, "Insulin suspend: pump resumed (\(reasonText))")
-        finish(keepArmed: glucoseRecovered)
+        finish(end: end)
         if automatic { notifyResumed(reasonText) }
         if wasAutomatic {
             await uploadMarker("\(AutoInsulinPause.endNotePrefix): \(reasonText) – insulin delivery resumed")
@@ -411,15 +419,12 @@ import UserNotifications
         }
     }
 
-    /// - Parameter keepArmed: the automatic suspend ended because a reading was
-    ///   at or above the limit (that reading already counts as "back at the
-    ///   limit"), or for a manual bolus (the pause after the bolus applies,
-    ///   then it can start again).
-    private func finish(keepArmed: Bool = false) {
-        // After an automatic suspend that was cancelled, replaced, or ended
-        // without readings: no new one until glucose was at or above the
-        // threshold again.
-        if state?.isAutomatic == true, !keepArmed { setArmed(false) }
+    /// - Parameter end: why an automatic suspend ended. Only after a person
+    ///   ended it on purpose (Resume in Trio/LoopFollow, or in the pump
+    ///   settings) does it wait for glucose at or above the limit before it can
+    ///   start again; after every other end the next two low readings start it.
+    private func finish(end: AutoInsulinPause.EndKind?) {
+        if state?.isAutomatic == true, let end, !AutoInsulinPause.staysArmed(after: end) { setArmed(false) }
         removeNoReadingsNotifications()
         lastError = nil
         setState(nil)

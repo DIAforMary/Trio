@@ -641,7 +641,16 @@ final class BaseAPSManager: APSManager, Injectable {
             return
         }
 
+        // Fork feature (libre-1min-display): a manual bolus always goes through.
+        // A running automatic insulin suspend is ended first (otherwise the
+        // "pump suspended" check below would refuse the bolus), and no new one
+        // starts until the bolus is delivered.
+        if !isSMB {
+            await InsulinPauseManager.shared.prepareForManualBolus(units: amount)
+        }
+
         if let error = verifyStatus() {
+            if !isSMB { await InsulinPauseManager.shared.manualBolusFinished() }
             processError(error)
             // Capture broadcaster and queue before async context
             let broadcaster = self.broadcaster
@@ -655,6 +664,7 @@ final class BaseAPSManager: APSManager, Injectable {
         }
 
         guard let pump = pumpManager else {
+            if !isSMB { await InsulinPauseManager.shared.manualBolusFinished() }
             callback?(false, String(localized: "Error! Failed to enact bolus.", comment: "Error message for enacting a bolus"))
             return
         }
@@ -663,15 +673,10 @@ final class BaseAPSManager: APSManager, Injectable {
 
         debug(.apsManager, "Enact bolus \(roundedAmount), manual \(!isSMB)")
 
-        // Fork feature (libre-1min-display): a manual bolus ends a running
-        // automatic insulin suspend and pauses it, so it cannot block or cancel the bolus.
-        if !isSMB {
-            await InsulinPauseManager.shared.prepareForManualBolus(units: roundedAmount)
-        }
-
         do {
             try await pump.enactBolus(units: roundedAmount, automatic: isSMB)
             debug(.apsManager, "Bolus succeeded")
+            if !isSMB { await InsulinPauseManager.shared.manualBolusFinished() }
             bolusProgress.send(0)
             callback?(true, String(localized: "Bolus enacted successfully.", comment: "Success message for enacting a bolus"))
             if !isSMB {
@@ -686,9 +691,7 @@ final class BaseAPSManager: APSManager, Injectable {
             }
         } catch {
             warning(.apsManager, "Bolus failed with error: \(error)")
-            if !isSMB {
-                await InsulinPauseManager.shared.manualBolusFailed()
-            }
+            if !isSMB { await InsulinPauseManager.shared.manualBolusFinished() }
             lastError.send(APSError.pumpError(error))
             issueAlertForCategory(
                 .bolusFailed,
