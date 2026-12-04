@@ -154,7 +154,9 @@ import Testing
         pauseRunning: Bool = false,
         pumpSuspended: Bool? = false,
         armed: Bool = true,
-        minimumIOB: Decimal = 1
+        minimumIOB: Decimal = 1,
+        bolusHoldUntil: Date? = nil,
+        bolusInProgress: Bool = false
     ) -> AutoInsulinPause.Context {
         var settings = AutoInsulinPause.Settings()
         settings.enabled = enabled
@@ -168,7 +170,9 @@ import Testing
             now: now,
             pauseRunning: pauseRunning,
             pumpSuspended: pumpSuspended,
-            armed: armed
+            armed: armed,
+            bolusHoldUntil: bolusHoldUntil,
+            bolusInProgress: bolusInProgress
         )
     }
 
@@ -283,6 +287,56 @@ import Testing
         #expect(loaded.thresholdMgdl == 75)
         #expect(loaded.minimumIOB == 0)
         #expect(loaded.revision == AutoInsulinPause.Settings.currentRevision)
+        #expect(loaded.bolusHoldMinutes == 60)
+    }
+
+    // MARK: Manual bolus
+
+    @Test("Default: paused 60 min after a manual bolus") func bolusHoldDefault() {
+        let settings = AutoInsulinPause.Settings()
+        #expect(settings.bolusHoldMinutes == 60)
+        #expect(AutoInsulinPause.bolusHoldEnd(now: now, settings: settings) == now.addingTimeInterval(3600))
+        var off = settings
+        off.bolusHold = 0
+        #expect(AutoInsulinPause.bolusHoldEnd(now: now, settings: off) == nil)
+    }
+
+    @Test("After a manual bolus: no start until the pause is over, even with two low readings")
+    func bolusHoldBlocksStart() {
+        let hold = now.addingTimeInterval(30 * 60)
+        #expect(AutoInsulinPause.decide(context(bolusHoldUntil: hold)) == .skip(.afterManualBolus))
+        #expect(AutoInsulinPause.decide(context(latest: 60, previous: 62, bolusHoldUntil: hold)) == .skip(.afterManualBolus))
+        // Pause over: starts again.
+        #expect(AutoInsulinPause.decide(context(bolusHoldUntil: now)) == .start(reason: "76 mg/dL, IOB 1.4 U"))
+        #expect(AutoInsulinPause.decide(context(bolusHoldUntil: now.addingTimeInterval(-60))) == .start(reason: "76 mg/dL, IOB 1.4 U"))
+    }
+
+    @Test("Never starts while the pump delivers a bolus (would cancel it)") func bolusInProgress() {
+        #expect(AutoInsulinPause.decide(context(bolusInProgress: true)) == .skip(.bolusRunning))
+        #expect(AutoInsulinPause.decide(context(minimumIOB: 0, bolusInProgress: true)) == .skip(.bolusRunning))
+        #expect(AutoInsulinPause.decide(context(bolusInProgress: false)) == .start(reason: "76 mg/dL, IOB 1.4 U"))
+    }
+
+    @Test("Pause after bolus: kept within 0 … 180 min") func bolusHoldClamping() {
+        var settings = AutoInsulinPause.Settings()
+        settings.bolusHold = 500
+        #expect(AutoInsulinPause.clamped(settings).bolusHoldMinutes == 180)
+        settings.bolusHold = -5
+        #expect(AutoInsulinPause.clamped(settings).bolusHoldMinutes == 0)
+    }
+
+    @Test("Pause end is stored and cleared") func bolusHoldPersistence() throws {
+        let defaults = try #require(UserDefaults(suiteName: "AutoInsulinPauseBolusTests"))
+        defaults.removePersistentDomain(forName: "AutoInsulinPauseBolusTests")
+        #expect(AutoInsulinPause.loadBolusHold(from: defaults) == nil)
+        let hold = now.addingTimeInterval(3600)
+        AutoInsulinPause.saveBolusHold(hold, to: defaults)
+        #expect(AutoInsulinPause.loadBolusHold(from: defaults) == hold)
+        AutoInsulinPause.saveBolusHold(nil, to: defaults)
+        #expect(AutoInsulinPause.loadBolusHold(from: defaults) == nil)
+        #expect(AutoInsulinPause.bolusHoldActive(until: hold, now: now))
+        #expect(!AutoInsulinPause.bolusHoldActive(until: now, now: now))
+        #expect(!AutoInsulinPause.bolusHoldActive(until: nil, now: now))
     }
 }
 
