@@ -177,11 +177,15 @@ enum InsulinPause {
 /// without readings). After it ended (or was cancelled), a new automatic
 /// suspend is only possible once glucose has been at or above the threshold
 /// again ("re-arm"). Off by default; can be switched on and off in Trio and
-/// from LoopFollow. Pure rules only, so they can be unit-tested.
+/// from LoopFollow. A manual bolus (meal or correction, from Trio, the Watch,
+/// Shortcuts or LoopFollow) pauses it for a set time (default 60 min), so a
+/// suspend can never cancel or block that bolus. Pure rules only, so they can
+/// be unit-tested.
 enum AutoInsulinPause {
     enum Keys {
         static let settings = "AutoInsulinPause.settings"
         static let armed = "AutoInsulinPause.armed"
+        static let bolusHoldUntil = "AutoInsulinPause.bolusHoldUntil"
     }
 
     struct Settings: Codable, Equatable {
@@ -192,12 +196,32 @@ enum AutoInsulinPause {
         /// Settings saved before 2 Dec 2026 have none; they had IOB ≥ 1 U as
         /// default and are moved once to the new default 0 U.
         var revision: Int? = Settings.currentRevision
+        /// Minutes the automatic suspend is paused after a manual bolus;
+        /// 0 = not paused. `nil` (settings saved before 4 Dec 2026) = default.
+        var bolusHold: Int? = Settings.defaultBolusHoldMinutes
 
         static let currentRevision = 2
         static let thresholdRange = 60 ... 100
         static let minimumIOBRange: ClosedRange<Decimal> = 0 ... 3
+        static let defaultBolusHoldMinutes = 60
+        static let bolusHoldRange = 0 ... 180
 
         var usesIOB: Bool { minimumIOB > 0 }
+        var bolusHoldMinutes: Int { bolusHold ?? Settings.defaultBolusHoldMinutes }
+    }
+
+    /// End of the pause after a manual bolus given at `now`; `nil` if the
+    /// setting is 0 (no pause).
+    static func bolusHoldEnd(now: Date, settings: Settings) -> Date? {
+        let minutes = settings.bolusHoldMinutes
+        guard minutes > 0 else { return nil }
+        return now.addingTimeInterval(TimeInterval(minutes * 60))
+    }
+
+    /// The pause after a manual bolus is still running.
+    static func bolusHoldActive(until: Date?, now: Date) -> Bool {
+        guard let until else { return false }
+        return now < until
     }
 
     /// " with IOB ≥ 1.0 U", or "" when there is no IOB condition.
@@ -239,6 +263,11 @@ enum AutoInsulinPause {
         /// `false` after an automatic suspend ended, until glucose was at or
         /// above the threshold again.
         var armed: Bool
+        /// Paused after a manual bolus until this time.
+        var bolusHoldUntil: Date? = nil
+        /// The pump reports a bolus being delivered (any bolus): suspending now
+        /// would cancel it.
+        var bolusInProgress = false
     }
 
     enum Decision: Equatable {
@@ -256,6 +285,8 @@ enum AutoInsulinPause {
         case alreadyPaused
         case pumpSuspended
         case notRearmed
+        case afterManualBolus
+        case bolusRunning
     }
 
     static func decide(_ c: Context) -> Decision {
@@ -271,6 +302,8 @@ enum AutoInsulinPause {
         guard !c.pauseRunning else { return .skip(.alreadyPaused) }
         guard c.pumpSuspended != true else { return .skip(.pumpSuspended) }
         guard c.armed else { return .skip(.notRearmed) }
+        guard !bolusHoldActive(until: c.bolusHoldUntil, now: c.now) else { return .skip(.afterManualBolus) }
+        guard !c.bolusInProgress else { return .skip(.bolusRunning) }
         var freshIOB: Decimal?
         if let iob = c.iob, let iobDate = c.iobDate, abs(c.now.timeIntervalSince(iobDate)) <= maximumIOBAge {
             freshIOB = iob
@@ -299,6 +332,7 @@ enum AutoInsulinPause {
         var s = settings
         s.thresholdMgdl = min(max(s.thresholdMgdl, Settings.thresholdRange.lowerBound), Settings.thresholdRange.upperBound)
         s.minimumIOB = min(max(s.minimumIOB, Settings.minimumIOBRange.lowerBound), Settings.minimumIOBRange.upperBound)
+        s.bolusHold = min(max(s.bolusHoldMinutes, Settings.bolusHoldRange.lowerBound), Settings.bolusHoldRange.upperBound)
         return s
     }
 
@@ -328,6 +362,14 @@ enum AutoInsulinPause {
 
     static func saveArmed(_ armed: Bool, to defaults: UserDefaults = .standard) {
         defaults.set(armed, forKey: Keys.armed)
+    }
+
+    static func loadBolusHold(from defaults: UserDefaults = .standard) -> Date? {
+        defaults.object(forKey: Keys.bolusHoldUntil) as? Date
+    }
+
+    static func saveBolusHold(_ until: Date?, to defaults: UserDefaults = .standard) {
+        if let until { defaults.set(until, forKey: Keys.bolusHoldUntil) } else { defaults.removeObject(forKey: Keys.bolusHoldUntil) }
     }
 }
 

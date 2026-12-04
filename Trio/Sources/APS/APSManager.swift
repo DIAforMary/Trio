@@ -726,6 +726,12 @@ final class BaseAPSManager: APSManager, Injectable {
 
         debug(.bolus, "Enacting bolus \(roundedAmount) U, \(isSMB ? "automatic" : "manual")")
 
+        // Fork feature (libre-1min-display): a manual bolus ends a running
+        // automatic insulin suspend and pauses it, so it cannot block or cancel the bolus.
+        if !isSMB {
+            await InsulinPauseManager.shared.prepareForManualBolus(units: roundedAmount)
+        }
+
         do {
             try await pump.enactBolus(units: roundedAmount, automatic: isSMB)
             info(.bolus, "Bolus enacted: \(roundedAmount) U, \(isSMB ? "automatic" : "manual")")
@@ -742,6 +748,9 @@ final class BaseAPSManager: APSManager, Injectable {
             }
         } catch let bolusError {
             error(.bolus, "Bolus of \(roundedAmount) U failed", error: bolusError)
+            if !isSMB {
+                await InsulinPauseManager.shared.manualBolusFailed()
+            }
             lastError.send(APSError.pumpError(bolusError))
             issueAlertForCategory(
                 .bolusFailed,
