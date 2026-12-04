@@ -297,7 +297,7 @@ import UserNotifications
                 )
             }
             // "N min" lets LoopFollow show the manual suspend bar with its end.
-            await uploadNote(
+            await uploadMarker(
                 "Insulin suspend changed (\(source.label)): \(minutes) min, until \(InsulinPause.timeText(endDate))"
             )
             return timed
@@ -310,7 +310,7 @@ import UserNotifications
         setState(newState)
         scheduleEndNotification(for: newState)
         debug(.apsManager, "Insulin suspend started for \(minutes) min (\(source.rawValue))")
-        await uploadNote(
+        await uploadMarker(
             "Insulin suspend started (\(source.label)): \(minutes) min, until \(InsulinPause.timeText(endDate))"
         )
         return newState
@@ -369,7 +369,7 @@ import UserNotifications
             if wasAutomatic {
                 await uploadMarker("\(AutoInsulinPause.endNotePrefix): pump was resumed outside Trio's insulin suspend")
             } else {
-                await uploadNote("Insulin suspend ended: pump was resumed outside Trio's insulin suspend")
+                await uploadMarker("Insulin suspend ended: pump was resumed outside Trio's insulin suspend")
             }
         case let .resume(why):
             try? await resume(why, automatic: true)
@@ -407,7 +407,7 @@ import UserNotifications
         if wasAutomatic {
             await uploadMarker("\(AutoInsulinPause.endNotePrefix): \(reasonText) – insulin delivery resumed")
         } else {
-            await uploadNote("Insulin suspend ended (\(reasonText)): insulin delivery resumed")
+            await uploadMarker("Insulin suspend ended (\(reasonText)): insulin delivery resumed")
         }
     }
 
@@ -586,8 +586,9 @@ import UserNotifications
         return await nightscout.uploadNoteTreatment(note: note)
     }
 
-    /// Start/end note of an automatic suspend (LoopFollow's red bar). Kept and
-    /// retried on the next heartbeats if the upload fails (max. 6 h).
+    /// Start/change/end notes of an automatic or manual suspend (LoopFollow's
+    /// red bar). Kept and retried on the next heartbeats if the upload fails
+    /// (max. 6 h), in order, so an end note never arrives before its start note.
     private func uploadMarker(_ note: String) async {
         var pending = loadPendingNotes()
         pending.append(PendingNote(note: note, date: Date()))
