@@ -548,6 +548,7 @@ the branch stores no credentials of its own.
 | 4 Dec 2026 | – | Manual bolus: a manual bolus ends a running automatic suspend and pauses the automatic suspend for a set time (default 60 min, 0–180, off possible); no automatic start while the pump delivers a bolus; pause taken back if the bolus fails; Nightscout notes; 5 new tests |
 | 4 Dec 2026 | – | Manual suspend notes (started/changed/ended) are retried like the automatic ones (max. 6 h, in order), so LoopFollow's red "Manual insulin suspend" bar also appears after a short loss of internet |
 | 4 Dec 2026 | – | Revised: bolus hook moved before the "pump suspended" check (bolus during an automatic suspend now goes through); 60-min pause after a bolus and its note removed; readings up to 5.5 min apart count as in a row; stays armed after 30 min without readings and after a timed suspend on top; last reading kept across restarts; "Last low reading" diagnostics in the settings; 37 suspend tests |
+| 6 Dec 2026 | – | Basal rate change / temp basal / bolus during an automatic suspend: if glucose is still ≤ the limit, insulin is suspended again **at once** (until ≥ the limit). Before, a pump that delivered again counted as "resumed outside" and locked the automatic suspend until glucose was ≥ the limit. Pump state now checked with every minute reading; Trio decides with the readings it already has right after the suspend ended or the bolus was delivered; 11 new tests |
 | 30 Nov 2026 | `19461c9` | Automatic insulin pause (15.5), remote on/off command, `AutoInsulinPauseTests` |
 | 30 Nov 2026 | `4514b34` | Fix: project file entry for `TrioRemoteControl+InsulinPause.swift` quoted (Xcode could not open the project) |
 | 30 Nov 2026 | `36e489f`, `c8786f5` | Insulin pause (section 15), remote commands for LoopFollow, 2-min grace period for stale pump status, `InsulinPauseTests` |
@@ -659,8 +660,9 @@ a minute or two; until 4 Dec it was 2.5 min, which could keep it from starting w
 connection). The newest reading must be at most 2.5 min old. The last reading is stored, so
 the first reading after a Trio restart can already be the second in a row.
 
-**Armed again:** only after a person ended an automatic suspend on purpose (Resume in Trio or
-LoopFollow, or resumed in the pump settings) does it wait for a reading ≥ the limit. After all
+**Armed again:** only after "Resume insulin" (insulin suspend menu, red panel or LoopFollow)
+does it wait for a reading ≥ the limit (6 Dec 2026: a basal rate change, temp basal or resume in
+the pump settings keeps it ready). After all
 other ends (glucose recovered, 30 min without readings, manual bolus, replaced by a timed
 suspend) the next two low readings start it again. Until 4 Dec "30 min without readings" and
 "replaced by a timed suspend" also locked it, which could explain a missed start.

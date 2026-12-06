@@ -324,14 +324,15 @@ import Testing
         #expect(AutoInsulinPause.decide(context(iob: 0, minimumIOB: 0)) == .start(reason: "76 mg/dL, IOB 0.0 U"))
     }
 
-    @Test("Only ending it by hand makes it wait for glucose ≥ limit; every other end keeps it ready")
+    @Test("Only \"Resume insulin\" makes it wait for glucose ≥ limit; every other end keeps it ready")
     func armingAfterEnd() {
         #expect(AutoInsulinPause.staysArmed(after: .glucoseRecovered))
         #expect(AutoInsulinPause.staysArmed(after: .noReadings))
         #expect(AutoInsulinPause.staysArmed(after: .manualBolus))
         #expect(AutoInsulinPause.staysArmed(after: .replacedByTimedSuspend))
         #expect(!AutoInsulinPause.staysArmed(after: .userResumed))
-        #expect(!AutoInsulinPause.staysArmed(after: .pumpResumedOutside))
+        // 6 Dec 2026: basal rate change / temp basal / pump settings keep it ready.
+        #expect(AutoInsulinPause.staysArmed(after: .pumpResumedOutside))
         // Not armed: two low readings do not start it; one reading ≥ limit arms it again.
         #expect(AutoInsulinPause.decide(context(armed: false, minimumIOB: 0)) == .skip(.notRearmed))
         let settings = AutoInsulinPause.Settings()
@@ -382,3 +383,242 @@ import Testing
     }
 }
 
+
+/// Fork feature (6 Dec 2026): when a basal rate change, a temp basal or a
+/// manual bolus ends an automatic suspend while glucose is still at or below
+/// the limit, the normal logic must suspend insulin again at once, until
+/// glucose reaches the limit. These tests walk through the same steps as
+/// `InsulinPauseManager` (check → end → arming → decide), using only the rules.
+@Suite("AutoInsulinPause: suspend again after basal change, temp basal or bolus")
+struct AutoInsulinPauseRestartTests {
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private let limit = 80
+
+    private func at(_ minutes: Double) -> Date { t0.addingTimeInterval(minutes * 60) }
+
+    private func settings(minimumIOB: Decimal = 0) -> AutoInsulinPause.Settings {
+        var s = AutoInsulinPause.Settings()
+        s.enabled = true
+        s.minimumIOB = minimumIOB
+        return s
+    }
+
+    private func automaticState(startedAt start: Date, lastReading: Int = 76) -> InsulinPause.State {
+        var s = InsulinPause.State(startDate: start, endDate: nil, source: .automatic, reason: "76 mg/dL")
+        s.resumeAtMgdl = limit
+        s.lastReadingDate = start
+        s.lastReadingMgdl = lastReading
+        return s
+    }
+
+    private func reading(_ id: String, _ mgdl: Int, at date: Date) -> AutoInsulinPause.Reading {
+        AutoInsulinPause.Reading(id: id, date: date, mgdl: mgdl)
+    }
+
+    private func decide(
+        latest: AutoInsulinPause.Reading,
+        previous: AutoInsulinPause.Reading?,
+        now: Date,
+        armed: Bool,
+        pauseRunning: Bool = false,
+        pumpSuspended: Bool? = false,
+        manualBolusPending: Bool = false,
+        bolusInProgress: Bool = false,
+        iob: Decimal? = nil,
+        minimumIOB: Decimal = 0
+    ) -> AutoInsulinPause.Decision {
+        AutoInsulinPause.decide(AutoInsulinPause.Context(
+            settings: settings(minimumIOB: minimumIOB),
+            latest: latest,
+            previous: previous,
+            iob: iob,
+            iobDate: iob == nil ? nil : now.addingTimeInterval(-60),
+            now: now,
+            pauseRunning: pauseRunning,
+            pumpSuspended: pumpSuspended,
+            armed: armed,
+            manualBolusPending: manualBolusPending,
+            bolusInProgress: bolusInProgress
+        ))
+    }
+
+    private func isStart(_ decision: AutoInsulinPause.Decision) -> Bool {
+        if case .start = decision { return true }
+        return false
+    }
+
+    // MARK: Basal rate change / temp basal
+
+    @Test("Basal rate change while suspended and still low: suspend cleared, insulin suspended again at once")
+    func basalChangeStillLow() {
+        let running = automaticState(startedAt: at(0))
+        // 10 min later the user changes the basal rate: the pump delivers again.
+        let now = at(10)
+        #expect(InsulinPause.nextAction(state: running, now: now, pumpSuspended: false) == .forget)
+        // That end keeps it ready …
+        let armed = AutoInsulinPause.staysArmed(after: .pumpResumedOutside)
+        #expect(armed)
+        #expect(AutoInsulinPause.decidesAtOnce(after: .pumpResumedOutside))
+        // … and the readings Trio already has (no new reading needed) start it again.
+        let previous = reading("a", 74, at: now.addingTimeInterval(-70))
+        let latest = reading("b", 73, at: now.addingTimeInterval(-10))
+        #expect(isStart(decide(latest: latest, previous: previous, now: now, armed: armed)))
+    }
+
+    @Test("Manual temp basal while suspended and still low: suspended again at once")
+    func tempBasalStillLow() {
+        let running = automaticState(startedAt: at(0))
+        let now = at(25)
+        #expect(InsulinPause.nextAction(state: running, now: now, pumpSuspended: false) == .forget)
+        let armed = AutoInsulinPause.staysArmed(after: .pumpResumedOutside)
+        let previous = reading("a", 79, at: now.addingTimeInterval(-60))
+        let latest = reading("b", 80, at: now.addingTimeInterval(-5))
+        // Exactly at the limit still counts as low.
+        #expect(isStart(decide(latest: latest, previous: previous, now: now, armed: armed)))
+    }
+
+    @Test("Pump delivering again, but glucose already back at the limit: no new suspend")
+    func basalChangeRecovered() {
+        let now = at(10)
+        let armed = AutoInsulinPause.staysArmed(after: .pumpResumedOutside)
+        let previous = reading("a", 79, at: now.addingTimeInterval(-60))
+        let latest = reading("b", 81, at: now.addingTimeInterval(-5))
+        #expect(decide(latest: latest, previous: previous, now: now, armed: armed) == .skip(.notLow))
+    }
+
+    @Test("No false end in the first 2 min (pump status not updated yet)")
+    func noPrematureForget() {
+        let running = automaticState(startedAt: at(0))
+        #expect(InsulinPause.nextAction(state: running, now: at(1), pumpSuspended: false) == .none)
+        #expect(InsulinPause.nextAction(state: running, now: at(2), pumpSuspended: false) == .forget)
+        // Pump status unknown or still suspended: nothing happens.
+        #expect(InsulinPause.nextAction(state: running, now: at(10), pumpSuspended: nil) == .none)
+        #expect(InsulinPause.nextAction(state: running, now: at(10), pumpSuspended: true) == .none)
+    }
+
+    @Test("Old readings are not used for the immediate decision (max. 2.5 min old)")
+    func immediateDecisionNeedsFreshReading() {
+        let now = at(10)
+        let previous = reading("a", 74, at: now.addingTimeInterval(-240))
+        let latest = reading("b", 73, at: now.addingTimeInterval(-180))
+        #expect(decide(latest: latest, previous: previous, now: now, armed: true) == .skip(.readingTooOld))
+        // The next live reading then decides.
+        let next = reading("c", 72, at: now.addingTimeInterval(-5))
+        #expect(isStart(decide(latest: next, previous: latest, now: now, armed: true)))
+    }
+
+    // MARK: Manual bolus
+
+    @Test("Bolus while suspended and still low: bolus delivered first, then suspended again")
+    func bolusStillLow() {
+        let now = at(15)
+        let armed = AutoInsulinPause.staysArmed(after: .manualBolus)
+        #expect(armed)
+        let previous = reading("a", 75, at: now.addingTimeInterval(-60))
+        let latest = reading("b", 74, at: now.addingTimeInterval(-5))
+        // Bolus on its way to the pump, then being delivered: never interrupted.
+        #expect(decide(latest: latest, previous: previous, now: now, armed: armed, manualBolusPending: true) == .skip(.bolusRunning))
+        #expect(decide(latest: latest, previous: previous, now: now, armed: armed, bolusInProgress: true) == .skip(.bolusRunning))
+        // Delivered: the readings Trio already has start it again at once.
+        #expect(isStart(decide(latest: latest, previous: previous, now: now, armed: armed)))
+    }
+
+    @Test("Bolus with an IOB minimum set: the new IOB counts, no extra block")
+    func bolusWithIOBMinimum() {
+        let now = at(15)
+        let previous = reading("a", 75, at: now.addingTimeInterval(-60))
+        let latest = reading("b", 74, at: now.addingTimeInterval(-5))
+        #expect(isStart(decide(latest: latest, previous: previous, now: now, armed: true, iob: 3.2, minimumIOB: 1)))
+    }
+
+    // MARK: Until glucose reaches the limit
+
+    @Test("Suspended again after the basal change: ends at the first reading ≥ the limit, not before")
+    func restartedSuspendEndsAtLimit() {
+        let restarted = automaticState(startedAt: at(10), lastReading: 73)
+        #expect(InsulinPause.glucoseAction(state: restarted, readingDate: at(11), mgdl: 78) == .none)
+        #expect(InsulinPause.glucoseAction(state: restarted, readingDate: at(12), mgdl: 79) == .none)
+        #expect(InsulinPause.glucoseAction(state: restarted, readingDate: at(13), mgdl: 80) == .resume(.glucoseRecovered(80)))
+        // A glucose-recovered end keeps it ready for the next low.
+        #expect(AutoInsulinPause.staysArmed(after: .glucoseRecovered))
+    }
+
+    @Test("Full day: suspend → basal change → again at once → bolus → again at once → recovered → low again")
+    func fullSequence() {
+        var armed = true
+        var running: InsulinPause.State?
+        var history: [AutoInsulinPause.Reading] = []
+        var starts = 0
+
+        func newReading(_ id: String, _ mgdl: Int, minute: Double) {
+            let r = reading(id, mgdl, at: at(minute))
+            armed = AutoInsulinPause.armed(current: armed, readingMgdl: mgdl, settings: settings())
+            if let state = running {
+                if case .resume = InsulinPause.glucoseAction(state: state, readingDate: r.date, mgdl: mgdl) {
+                    running = nil
+                    if !AutoInsulinPause.staysArmed(after: .glucoseRecovered) { armed = false }
+                }
+            } else if isStart(decide(latest: r, previous: history.last, now: r.date.addingTimeInterval(5), armed: armed)) {
+                running = automaticState(startedAt: r.date.addingTimeInterval(5), lastReading: mgdl)
+                starts += 1
+            }
+            history.append(r)
+        }
+
+        /// The pump delivers again (basal change, temp basal) or a bolus was
+        /// delivered: Trio decides at once with the two newest readings.
+        func suspendEnded(minute: Double, end: AutoInsulinPause.EndKind) {
+            guard running != nil else { return }
+            running = nil
+            if !AutoInsulinPause.staysArmed(after: end) { armed = false }
+            if AutoInsulinPause.decidesAtOnce(after: end), let latest = history.last,
+               isStart(decide(latest: latest, previous: history.dropLast().last, now: at(minute), armed: armed))
+            {
+                running = automaticState(startedAt: at(minute))
+                starts += 1
+            }
+        }
+
+        newReading("1", 84, minute: 0)
+        newReading("2", 80, minute: 1)
+        #expect(starts == 0) // only one low reading so far
+        newReading("3", 78, minute: 2) // second low reading → start
+        #expect(starts == 1)
+        newReading("4", 76, minute: 3)
+        suspendEnded(minute: 3.5, end: .pumpResumedOutside) // basal rate change
+        #expect(running != nil) // suspended again at once, no new reading needed
+        #expect(starts == 2)
+        newReading("5", 75, minute: 4)
+        suspendEnded(minute: 4.5, end: .manualBolus) // bolus delivered
+        #expect(running != nil)
+        #expect(starts == 3)
+        newReading("6", 79, minute: 5)
+        #expect(running != nil) // still below the limit
+        newReading("7", 80, minute: 6) // reached the limit → ends
+        #expect(running == nil)
+        newReading("8", 82, minute: 7)
+        newReading("9", 79, minute: 8)
+        #expect(running == nil) // one low reading only
+        newReading("10", 78, minute: 9) // low again → starts again
+        #expect(running != nil)
+        #expect(starts == 4)
+        // "Resume insulin" by hand: waits until glucose is back at the limit.
+        suspendEnded(minute: 9.5, end: .userResumed)
+        #expect(running == nil)
+        newReading("11", 77, minute: 10)
+        newReading("12", 76, minute: 11)
+        #expect(running == nil)
+        #expect(starts == 4)
+    }
+
+    @Test("Only \"Resume insulin\" waits for glucose ≥ limit before suspending again")
+    func onlyUserResumeWaits() {
+        let now = at(10)
+        let armed = AutoInsulinPause.staysArmed(after: .userResumed)
+        #expect(!armed)
+        #expect(!AutoInsulinPause.decidesAtOnce(after: .userResumed))
+        let previous = reading("a", 74, at: now.addingTimeInterval(-60))
+        let latest = reading("b", 73, at: now.addingTimeInterval(-5))
+        #expect(decide(latest: latest, previous: previous, now: now, armed: armed) == .skip(.notRearmed))
+    }
+}

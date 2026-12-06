@@ -41,6 +41,8 @@ import UserNotifications
     @Published private(set) var lastDecision: String?
     /// No automatic start until this time: a manual bolus is on its way to the pump.
     private var manualBolusUntil: Date?
+    /// Watches a manual bolus until the pump has delivered it, then decides.
+    private var bolusWatch: Task<Void, Never>?
 
     enum PauseError: LocalizedError {
         case noPump
@@ -152,6 +154,11 @@ import UserNotifications
         let armed = AutoInsulinPause.armed(current: autoArmed, readingMgdl: reading.mgdl, settings: autoSettings)
         if armed != autoArmed { setArmed(armed) }
 
+        // Every minute (not only with Trio's 5-minute heartbeat): has the pump
+        // started delivering again (basal rate change, temp basal)? Then the
+        // suspend is cleared and this reading decides about a new one.
+        if state != nil { await check(now: Date(), decide: false) }
+
         // A running automatic suspend: note the reading, end it at the first reading ≥ the threshold.
         if var running = state, running.isAutomatic, reading.date > running.startDate {
             running.lastReadingDate = reading.date
@@ -168,6 +175,15 @@ import UserNotifications
             return
         }
 
+        await decideAutomatic(latest: reading)
+    }
+
+    /// Decides about an automatic suspend with the newest reading (and the one
+    /// before it). Called for every new reading, and also without a new
+    /// reading right after a suspend ended because the pump delivers again or
+    /// after a manual bolus was delivered, so a still-low glucose suspends
+    /// insulin again at once.
+    private func decideAutomatic(latest reading: AutoInsulinPause.Reading) async {
         guard autoSettings.enabled else { return }
         guard !isBusy else {
             if reading.mgdl <= autoSettings.thresholdMgdl {
@@ -264,6 +280,26 @@ import UserNotifications
     /// moment until it does.
     func manualBolusFinished() {
         manualBolusUntil = Date().addingTimeInterval(20)
+        // As soon as the pump has delivered the bolus: decide with the readings
+        // Trio already has, so a still-low glucose suspends insulin again at once.
+        bolusWatch?.cancel()
+        bolusWatch = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 21_000_000_000)
+            var polls = 0
+            while !Task.isCancelled, polls < 120, let pump = self.currentPumpManager(), self.bolusInProgress(pump) {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                polls += 1
+            }
+            guard !Task.isCancelled else { return }
+            await self.decideWithLatestReadings()
+        }
+    }
+
+    /// Decides without waiting for a new reading (the newest one must still be
+    /// fresh, max. 2.5 min old).
+    private func decideWithLatestReadings() async {
+        guard state == nil, let latest = latestReading else { return }
+        await decideAutomatic(latest: latest)
     }
 
     /// IOB from the newest loop result (monitor/iob.json) with its time.
@@ -362,7 +398,10 @@ import UserNotifications
 
     // MARK: - Checking
 
-    func check(now: Date) async {
+    /// - Parameter decide: after the pump started delivering again (basal rate
+    ///   change, temp basal), decide at once with the readings Trio already
+    ///   has. `false` when a new reading is about to decide anyway.
+    func check(now: Date, decide: Bool = true) async {
         guard !isBusy else { return }
         let pump = currentPumpManager()
         switch InsulinPause.nextAction(state: state, now: now, pumpSuspended: pump.flatMap { pumpSuspended($0) }) {
@@ -376,6 +415,9 @@ import UserNotifications
                 await uploadMarker("\(AutoInsulinPause.endNotePrefix): pump was resumed outside Trio's insulin suspend")
             } else {
                 await uploadMarker("Insulin suspend ended: pump was resumed outside Trio's insulin suspend")
+            }
+            if decide, AutoInsulinPause.decidesAtOnce(after: .pumpResumedOutside) {
+                await decideWithLatestReadings()
             }
         case let .resume(why):
             try? await resume(why, automatic: true)
