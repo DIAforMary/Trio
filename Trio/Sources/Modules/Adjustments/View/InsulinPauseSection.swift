@@ -190,7 +190,7 @@ struct InsulinPauseSection: View {
                 }
                 if !manager.autoArmed, manager.state?.isAutomatic != true {
                     Text(
-                        "Waiting for glucose ≥ \(manager.autoSettings.thresholdMgdl) mg/dL before it can start again (the last automatic suspend was ended by hand)."
+                        "Waiting for glucose ≥ \(manager.autoSettings.thresholdMgdl) mg/dL before it can start again (the last automatic suspend was ended with \"Resume insulin\")."
                     )
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -200,7 +200,7 @@ struct InsulinPauseSection: View {
             Text("Automatic Insulin Suspend")
         } footer: {
             Text(
-                "Needs Libre 3 minute readings. Starts the insulin suspend when two minute readings in a row are at or below the limit. Optional: also require IOB (from the last loop, max. 15 min old) of at least the set amount; 0 U = not required (default). No fixed time: insulin resumes at the first reading at or above the same limit (≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL), or after 30 min without readings. A manual bolus (Trio, Watch, Shortcuts, LoopFollow) always goes through: a running automatic suspend is ended for it, and none starts while the bolus is delivered. Afterwards it starts again with the next two readings at or below the limit. Only after you end it by hand (Resume, or in the pump settings) does it wait until glucose has been at or above the limit. Shown as a red bar on the home screen and in LoopFollow. Can also be switched on/off and cancelled from LoopFollow. A suspend only stops further insulin: treat lows as usual."
+                "Needs Libre 3 minute readings. Starts the insulin suspend when two minute readings in a row are at or below the limit. Optional: also require IOB (from the last loop, max. 15 min old) of at least the set amount; 0 U = not required (default). No fixed time: insulin resumes at the first reading at or above the same limit (≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL), or after 30 min without readings. A manual bolus (Trio, Watch, Shortcuts, LoopFollow) always goes through: a running automatic suspend is ended for it, and none starts while the bolus is delivered. The same applies when a basal rate change or a temp basal makes the pump deliver again: if glucose is still at or below the limit, insulin is suspended again at once. Only after \"Resume insulin\" (here, on the red panel or in LoopFollow) does it wait until glucose has been at or above the limit. Shown as a red bar on the home screen and in LoopFollow. Can also be switched on/off and cancelled from LoopFollow. A suspend only stops further insulin: treat lows as usual."
             )
         }
     }

@@ -279,25 +279,34 @@ enum AutoInsulinPause {
         case noReadings
         case manualBolus
         case replacedByTimedSuspend
-        /// "Resume insulin" in Trio or LoopFollow.
+        /// "Resume insulin" in Trio's insulin suspend menu, the red panel, or LoopFollow.
         case userResumed
-        /// Resumed in the pump settings.
+        /// The pump delivers again without the suspend having ended: a basal
+        /// rate change, a (manual) temp basal, or resumed in the pump settings.
         case pumpResumedOutside
     }
 
-    /// After which endings the automatic suspend may start again with the next
-    /// two low readings. Only when a person ended it on purpose does it wait
-    /// for glucose to be at or above the limit first; otherwise it would start
-    /// again a minute later.
+    /// After which endings the automatic suspend may start again right away
+    /// if glucose is still at or below the limit (6 Dec 2026: also after a
+    /// basal rate change or temp basal). Only "Resume insulin" in the insulin
+    /// suspend menu, the red panel or LoopFollow makes it wait until glucose
+    /// has been at or above the limit, because a person ended exactly this
+    /// suspend on purpose.
     static func staysArmed(after end: EndKind) -> Bool {
         switch end {
         case .glucoseRecovered,
              .manualBolus,
              .noReadings,
+             .pumpResumedOutside,
              .replacedByTimedSuspend: return true
-        case .pumpResumedOutside,
-             .userResumed: return false
+        case .userResumed: return false
         }
+    }
+
+    /// Endings after which Trio decides at once with the readings it already
+    /// has, instead of waiting for the next reading.
+    static func decidesAtOnce(after end: EndKind) -> Bool {
+        staysArmed(after: end)
     }
 
     /// Short text for the last decision, shown in the settings.
