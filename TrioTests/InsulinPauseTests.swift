@@ -622,3 +622,150 @@ struct AutoInsulinPauseRestartTests {
         #expect(decide(latest: latest, previous: previous, now: now, armed: armed) == .skip(.notRearmed))
     }
 }
+
+/// Fork feature (8 Dec 2026): basal rates changed from LoopFollow with the
+/// remote command `set_basal_schedule`.
+@Suite("RemoteBasalSchedule: basal rates from LoopFollow")
+struct RemoteBasalScheduleTests {
+    private typealias Entry = RemoteBasalSchedule.Entry
+
+    /// Omnipod-like rates as the pump reports them (from Double, so 0.85 is 0.8499…).
+    private let pumpRates: [Decimal] = stride(from: 0.05, through: 30.0, by: 0.05).map { Decimal($0) }
+    private let maxBasal: Decimal = 3
+
+    private let day: [Entry] = [
+        Entry(minutes: 0, milliunits: 850),
+        Entry(minutes: 360, milliunits: 1100),
+        Entry(minutes: 720, milliunits: 900),
+        Entry(minutes: 1320, milliunits: 750)
+    ]
+
+    private func validate(_ entries: [Entry], maxBasal: Decimal? = nil, rates: [Decimal]? = nil)
+        -> Result<[BasalProfileEntry], RemoteBasalSchedule.ValidationError>
+    {
+        RemoteBasalSchedule.validate(entries, supportedRates: rates ?? pumpRates, maxBasal: maxBasal ?? self.maxBasal)
+    }
+
+    // MARK: Valid schedules
+
+    @Test("A normal day is accepted and stored like the basal editor does") func validDay() throws {
+        let profile = try validate(day).get()
+        #expect(profile.count == 4)
+        #expect(profile.map(\.minutes) == [0, 360, 720, 1320])
+        #expect(profile.map(\.start) == ["00:00:00", "06:00:00", "12:00:00", "22:00:00"])
+        #expect(profile.map { RemoteBasalSchedule.milliunits($0.rate) } == [850, 1100, 900, 750])
+    }
+
+    @Test("Stored rates are the pump's own values (as in the editor)") func pumpValuesStored() throws {
+        let profile = try validate([Entry(minutes: 0, milliunits: 850)]).get()
+        #expect(pumpRates.contains(profile[0].rate))
+    }
+
+    @Test("One rate for the whole day, and the maximum of 48 half-hour rates") func edgeCounts() {
+        #expect((try? validate([Entry(minutes: 0, milliunits: 1000)]).get())?.count == 1)
+        let full = (0 ..< 48).map { Entry(minutes: $0 * 30, milliunits: 500 + $0 * 50) }
+        #expect((try? validate(full).get())?.count == 48)
+    }
+
+    @Test("Rate exactly at Max Basal is allowed") func atMaxBasal() {
+        #expect((try? validate([Entry(minutes: 0, milliunits: 3000)]).get()) != nil)
+    }
+
+    // MARK: Rejected schedules
+
+    @Test("Rejected: empty, too many, not starting at 00:00") func structure() {
+        #expect(validate([]) == .failure(.empty))
+        let tooMany = (0 ..< 49).map { Entry(minutes: $0 * 30, milliunits: 500) }
+        #expect(validate(tooMany) == .failure(.tooManyEntries(49)))
+        #expect(validate([Entry(minutes: 30, milliunits: 500)]) == .failure(.firstNotMidnight))
+    }
+
+    @Test("Rejected: times out of order, duplicates, not on the half hour, outside the day") func times() {
+        #expect(validate([Entry(minutes: 0, milliunits: 500), Entry(minutes: 600, milliunits: 600), Entry(minutes: 300, milliunits: 700)])
+            == .failure(.notInOrder))
+        #expect(validate([Entry(minutes: 0, milliunits: 500), Entry(minutes: 0, milliunits: 600)]) == .failure(.notInOrder))
+        #expect(validate([Entry(minutes: 0, milliunits: 500), Entry(minutes: 45, milliunits: 600)]) == .failure(.notOnHalfHour(45)))
+        #expect(validate([Entry(minutes: 0, milliunits: 500), Entry(minutes: 1440, milliunits: 600)]) == .failure(.outOfDay(1440)))
+    }
+
+    @Test("Rejected: 0 U/h (oref refuses it), negative, above Max Basal") func rates() {
+        #expect(validate([Entry(minutes: 0, milliunits: 0)]) == .failure(.zeroOrNegativeRate(0)))
+        #expect(validate([Entry(minutes: 0, milliunits: -100)]) == .failure(.zeroOrNegativeRate(0)))
+        if case .failure(.aboveMaxBasal) = validate([Entry(minutes: 0, milliunits: 3050)]) {} else {
+            Issue.record("3.05 U/h above Max Basal 3 must be rejected")
+        }
+    }
+
+    @Test("Rejected: a rate the pump cannot deliver") func unsupportedRate() {
+        #expect(validate([Entry(minutes: 0, milliunits: 830)]) == .failure(.notSupportedByPump(Decimal(830) / 1000)))
+    }
+
+    @Test("Rejected: no pump connected (no supported rates)") func noPump() {
+        #expect(validate(day, rates: []) == .failure(.noPump))
+    }
+
+    @Test("Every rejection has a readable reason") func errorTexts() {
+        let errors: [RemoteBasalSchedule.ValidationError] = [
+            .empty, .tooManyEntries(49), .firstNotMidnight, .notInOrder, .notOnHalfHour(45), .outOfDay(1440),
+            .zeroOrNegativeRate(0), .aboveMaxBasal(rate: 3.5, maxBasal: 3), .notSupportedByPump(0.83), .noPump
+        ]
+        for error in errors {
+            #expect(!(error.errorDescription ?? "").isEmpty)
+        }
+    }
+
+    // MARK: Fingerprint (must match LoopFollow)
+
+    @Test("Fingerprint: same values as LoopFollow computes (shared test vectors)") func fingerprintVectors() {
+        #expect(RemoteBasalSchedule.fingerprint(day) == "12ecc1efc8022b28")
+        #expect(RemoteBasalSchedule.fingerprint([Entry(minutes: 0, milliunits: 1000)]) == "82224d19399f7eaa")
+        var changed = day
+        changed[1] = Entry(minutes: 360, milliunits: 1150)
+        #expect(RemoteBasalSchedule.fingerprint(changed) == "d3800f95e72c4a69")
+    }
+
+    @Test("Fingerprint: order of sending does not matter, any change does") func fingerprintRules() {
+        #expect(RemoteBasalSchedule.fingerprint(day.reversed()) == RemoteBasalSchedule.fingerprint(day))
+        var changed = day
+        changed[3] = Entry(minutes: 1350, milliunits: 750)
+        #expect(RemoteBasalSchedule.fingerprint(changed) != RemoteBasalSchedule.fingerprint(day))
+    }
+
+    @Test("Fingerprint of Trio's stored profile (rates from Double) equals the one of the sent values")
+    func fingerprintFromStoredProfile() throws {
+        let stored = try validate(day).get() // pump values like 0.8499…
+        #expect(RemoteBasalSchedule.fingerprint(RemoteBasalSchedule.entries(from: stored)) == "12ecc1efc8022b28")
+        let fromDouble = [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: Decimal(0.85))]
+        #expect(RemoteBasalSchedule.entries(from: fromDouble) == [Entry(minutes: 0, milliunits: 850)])
+    }
+
+    // MARK: Totals, texts, switch
+
+    @Test("Units per day and summary") func totals() {
+        // 0.85×6 + 1.10×6 + 0.90×10 + 0.75×2 = 5.1 + 6.6 + 9 + 1.5 = 22.2
+        #expect(RemoteBasalSchedule.totalPerDay(day) == Decimal(string: "22.2"))
+        #expect(RemoteBasalSchedule.summary(day) == "4 rates, 22.20 U/day")
+        #expect(RemoteBasalSchedule.summary([Entry(minutes: 0, milliunits: 1000)]) == "1 rate, 24.00 U/day")
+    }
+
+    @Test("Switch is off by default and can be turned on") func allowSwitch() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RemoteBasalScheduleTests"))
+        defaults.removePersistentDomain(forName: "RemoteBasalScheduleTests")
+        #expect(!RemoteBasalSchedule.isAllowed(defaults))
+        RemoteBasalSchedule.setAllowed(true, defaults)
+        #expect(RemoteBasalSchedule.isAllowed(defaults))
+    }
+
+    @Test("The command decodes from LoopFollow's JSON") func decodesCommand() throws {
+        let json = #"""
+        {"user":"LoopFollow","command_type":"set_basal_schedule","timestamp":1800000000,
+         "basal_schedule":[{"minutes":0,"milliunits":850},{"minutes":360,"milliunits":1100}],
+         "basal_fingerprint":"12ecc1efc8022b28"}
+        """#
+        let payload = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(payload.commandType == .setBasalSchedule)
+        #expect(payload.basalSchedule == [Entry(minutes: 0, milliunits: 850), Entry(minutes: 360, milliunits: 1100)])
+        #expect(payload.basalFingerprint == "12ecc1efc8022b28")
+        #expect(payload.humanReadableDescription().contains("Basal Rates: 2 rates"))
+    }
+}

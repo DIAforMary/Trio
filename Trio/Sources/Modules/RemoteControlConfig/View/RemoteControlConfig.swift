@@ -86,6 +86,8 @@ extension RemoteControlConfig {
                         .frame(maxWidth: .infinity)
                     }
                 ).listRowBackground(Color.chart)
+
+                RemoteBasalSettingsSection() // fork (libre-1min-display)
             }
             .listSectionSpacing(sectionSpacing)
             .sheet(isPresented: $shouldDisplayHint) {
