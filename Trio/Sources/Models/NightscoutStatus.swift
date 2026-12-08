@@ -63,6 +63,10 @@ struct NightscoutProfileStore: JSON {
     let overridePresets: [NightscoutPresetOverride]?
     let teamID: String
     let expirationDate: Date?
+    /// Fork (libre-1min-display): current algorithm settings and their
+    /// fingerprint, read by the LoopFollow test branch.
+    var trioAlgorithmSettings: [String: String]? = nil
+    var trioAlgorithmFingerprint: String? = nil
 }
 
 struct NightscoutPresetOverride: JSON {

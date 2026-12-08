@@ -769,3 +769,186 @@ struct RemoteBasalScheduleTests {
         #expect(payload.humanReadableDescription().contains("Basal Rates: 2 rates"))
     }
 }
+
+/// Fork feature (8 Dec 2026): Settings → Algorithm changed from LoopFollow with
+/// the remote command `set_algorithm_settings`.
+@Suite("RemoteAlgorithmSettings: algorithm settings from LoopFollow")
+struct RemoteAlgorithmSettingsTests {
+    private typealias R = RemoteAlgorithmSettings
+    private let pickers = DecimalPickerSettings()
+
+    private func validate(_ values: [String: String]) -> Result<[R.Change], R.ValidationError> {
+        R.validate(values, pickers: pickers)
+    }
+
+    // MARK: Coverage
+
+    @Test("All settings of Settings → Algorithm are covered, each once") func coverage() {
+        let keys = R.all.map(\.key)
+        #expect(keys.count == 39)
+        #expect(Set(keys).count == keys.count)
+        for key in [
+            "autosensMax", "autosensMin", "rewindResetsAutosens",
+            "enableSMBAlways", "enableSMBWithCOB", "enableSMBWithTemptarget", "enableSMBAfterCarbs",
+            "allowSMBWithHighTemptarget", "enableSMB_high_bg", "enableSMB_high_bg_target", "maxSMBBasalMinutes",
+            "maxUAMSMBBasalMinutes", "maxDeltaBGthreshold", "bolusIncrement", "enableUAM",
+            "useNewFormula", "sigmoid", "adjustmentFactor", "adjustmentFactorSigmoid", "weightPercentage", "tddAdjBasal",
+            "highTemptargetRaisesSensitivity", "lowTemptargetLowersSensitivity", "sensitivityRaisesTarget",
+            "resistanceLowersTarget", "halfBasalExerciseTarget",
+            "maxDailySafetyMultiplier", "currentBasalSafetyMultiplier", "useCustomPeakTime", "insulinPeakTime", "dia",
+            "skipNeutralTemps", "unsuspendIfNoTemp", "smbDeliveryRatio", "smbInterval", "min5mCarbimpact",
+            "remainingCarbsFraction", "remainingCarbsCap", "noisyCGMTargetMultiplier"
+        ] {
+            #expect(R.setting(key) != nil, "\(key) missing")
+        }
+    }
+
+    @Test("Settings outside Settings → Algorithm cannot be changed (e.g. Max IOB, Max Bolus)") func notWhitelisted() {
+        #expect(validate(["maxIOB": "10"]) == .failure(.unknownSetting("maxIOB")))
+        #expect(validate(["maxBolus": "10"]) == .failure(.unknownSetting("maxBolus")))
+        #expect(validate(["autosensMax": "1.2", "maxIOB": "10"]) == .failure(.unknownSetting("maxIOB")))
+    }
+
+    // MARK: Validation with Trio's own ranges
+
+    @Test("Valid values within Trio's ranges and steps are accepted") func validValues() throws {
+        let changes = try validate([
+            "autosensMax": "1.3", "enableUAM": "true", "maxSMBBasalMinutes": "45", "dia": "7.5", "smbInterval": "2"
+        ]).get()
+        #expect(changes.count == 5)
+        #expect(changes.contains(.decimal(key: "autosensMax", value: Decimal(string: "1.3")!)))
+        #expect(changes.contains(.bool(key: "enableUAM", value: true)))
+        #expect(changes.contains(.dia(Decimal(string: "7.5")!)))
+    }
+
+    @Test("Range limits: min and max allowed, outside rejected") func ranges() {
+        #expect((try? validate(["autosensMax": "0.5"]).get()) != nil)
+        #expect((try? validate(["autosensMax": "2"]).get()) != nil)
+        if case .failure(.outOfRange) = validate(["autosensMax": "2.05"]) {} else { Issue.record("2.05 must be rejected") }
+        if case .failure(.outOfRange) = validate(["maxSMBBasalMinutes": "10"]) {} else { Issue.record("10 min must be rejected") }
+        if case .failure(.outOfRange) = validate(["dia": "4.5"]) {} else { Issue.record("DIA 4.5 h must be rejected") }
+        if case .failure(.outOfRange) = validate(["halfBasalExerciseTarget": "100"]) {} else { Issue.record("100 must be rejected") }
+    }
+
+    @Test("Values not on Trio's step grid are rejected") func steps() {
+        if case .failure(.notOnStep) = validate(["autosensMax": "1.23"]) {} else { Issue.record("1.23 not in 0.05 steps") }
+        if case .failure(.notOnStep) = validate(["maxSMBBasalMinutes": "47"]) {} else { Issue.record("47 not in 5-min steps") }
+        if case .failure(.notOnStep) = validate(["dia": "7.25"]) {} else { Issue.record("7.25 h not in 0.5 h steps") }
+    }
+
+    @Test("Wrong types are rejected") func types() {
+        #expect(validate(["enableUAM": "yes"]) == .failure(.notABool("enableUAM")))
+        #expect(validate(["autosensMax": "abc"]) == .failure(.notANumber("autosensMax")))
+        #expect(validate([:]) == .failure(.empty))
+    }
+
+    @Test("Every rejection has a readable reason") func errorTexts() {
+        let errors: [R.ValidationError] = [
+            .empty, .unknownSetting("x"), .notABool("x"), .notANumber("x"),
+            .outOfRange(key: "x", value: 3, min: 1, max: 2), .notOnStep(key: "x", value: 1.23, step: 0.05)
+        ]
+        for error in errors {
+            #expect(!(error.errorDescription ?? "").isEmpty)
+        }
+    }
+
+    // MARK: Applying
+
+    @Test("Changes are applied to the preferences; nothing else changes") func applying() throws {
+        let before = Preferences()
+        let changes = try validate(["autosensMax": "1.5", "enableUAM": "false", "maxSMBBasalMinutes": "60"]).get()
+        let after = R.applying(changes, to: before)
+        #expect(after.autosensMax == Decimal(string: "1.5"))
+        #expect(after.enableUAM == false)
+        #expect(after.maxSMBBasalMinutes == 60)
+        var expected = before
+        expected.autosensMax = Decimal(string: "1.5")!
+        expected.enableUAM = false
+        expected.maxSMBBasalMinutes = 60
+        #expect(after == expected)
+    }
+
+    @Test("DIA is not written into the preferences (it goes to the pump settings)") func diaSeparate() throws {
+        let before = Preferences()
+        let after = R.applying(try validate(["dia": "8"]).get(), to: before)
+        #expect(after == before)
+    }
+
+    @Test("Only real changes count") func effectiveChanges() throws {
+        let current = R.currentValues(preferences: Preferences(), dia: 10)
+        let changes = try validate([
+            "autosensMax": current["autosensMax"]!, // unchanged
+            "enableUAM": current["enableUAM"] == "true" ? "false" : "true", // changed
+            "dia": "10" // unchanged
+        ]).get()
+        let effective = R.effectiveChanges(changes, current: current)
+        #expect(effective.map(\.key) == ["enableUAM"])
+    }
+
+    // MARK: Current values and fingerprint
+
+    @Test("Current values cover every setting, as canonical text") func currentValues() {
+        let values = R.currentValues(preferences: Preferences(), dia: Decimal(string: "7.5")!)
+        #expect(values.count == R.all.count)
+        #expect(values["dia"] == "7.5")
+        #expect(["true", "false"].contains(values["enableUAM"]!))
+    }
+
+    @Test("Canonical numbers: no trailing zeros, max. 3 decimals") func canonicalText() {
+        #expect(R.text(Decimal(string: "1.20")!) == "1.2")
+        #expect(R.text(30) == "30")
+        #expect(R.text(Decimal(0.35)) == "0.35") // from Double
+        #expect(R.text(Decimal(string: "0.1234")!) == "0.123")
+    }
+
+    @Test("Fingerprint: stable, order-independent, changes with any value") func fingerprint() {
+        let values = R.currentValues(preferences: Preferences(), dia: 10)
+        let shuffled = Dictionary(uniqueKeysWithValues: values.map { ($0.key, $0.value) }.reversed())
+        #expect(R.fingerprint(values) == R.fingerprint(shuffled))
+        #expect(R.fingerprint(values).count == 16)
+        var changed = values
+        changed["dia"] = "9.5"
+        #expect(R.fingerprint(changed) != R.fingerprint(values))
+        #expect(R.fingerprint(["a": "1", "b": "true"]) == "4d49c0907a6609b3")
+    }
+
+    @Test("Summary for the confirmation") func summary() {
+        let text = R.summary([.decimal(key: "autosensMax", value: 1.3), .bool(key: "enableUAM", value: true), .dia(8)])
+        #expect(text == "autosensMax 1.3, enableUAM on, DIA 8 h")
+    }
+
+    @Test("Switch is off by default") func allowSwitch() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RemoteAlgorithmSettingsTests"))
+        defaults.removePersistentDomain(forName: "RemoteAlgorithmSettingsTests")
+        #expect(!R.isAllowed(defaults))
+        R.setAllowed(true, defaults)
+        #expect(R.isAllowed(defaults))
+    }
+
+    @Test("The command decodes from LoopFollow's JSON") func decodesCommand() throws {
+        let json = #"""
+        {"user":"LoopFollow","command_type":"set_algorithm_settings","timestamp":1800000000,
+         "algorithm_settings":{"autosensMax":"1.3","enableUAM":"true"},
+         "algorithm_fingerprint":"0123456789abcdef"}
+        """#
+        let payload = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(payload.commandType == .setAlgorithmSettings)
+        #expect(payload.algorithmSettings == ["autosensMax": "1.3", "enableUAM": "true"])
+        #expect(payload.algorithmFingerprint == "0123456789abcdef")
+        #expect(payload.humanReadableDescription().contains("Algorithm Settings: autosensMax, enableUAM"))
+    }
+
+    @Test("The Nightscout profile carries values and fingerprint") func profileFields() throws {
+        let values = ["autosensMax": "1.2"]
+        let store = NightscoutProfileStore(
+            defaultProfile: "default", startDate: Date(timeIntervalSince1970: 0), mills: 0, units: "mg/dl",
+            enteredBy: "Trio", store: [:], bundleIdentifier: "", deviceToken: "", isAPNSProduction: false,
+            overridePresets: nil, teamID: "", expirationDate: nil,
+            trioAlgorithmSettings: values, trioAlgorithmFingerprint: R.fingerprint(values)
+        )
+        let data = try JSONEncoder().encode(store)
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["trioAlgorithmSettings"] as? [String: String] == values)
+        #expect(json["trioAlgorithmFingerprint"] as? String == R.fingerprint(values))
+    }
+}

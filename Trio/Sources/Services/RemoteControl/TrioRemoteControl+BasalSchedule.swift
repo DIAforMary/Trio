@@ -276,19 +276,22 @@ extension TrioRemoteControl {
     }
 }
 
-/// Fork feature: the switch in Settings → Services → Remote Control.
+/// Fork feature: the switches in Settings → Services → Remote Control.
 struct RemoteBasalSettingsSection: View {
     @State private var allowed = RemoteBasalSchedule.isAllowed()
+    @State private var algorithmAllowed = RemoteAlgorithmSettings.isAllowed()
 
     var body: some View {
         Section {
             Toggle("Allow basal rate changes from LoopFollow", isOn: $allowed)
                 .onChange(of: allowed) { _, value in RemoteBasalSchedule.setAllowed(value) }
+            Toggle("Allow algorithm setting changes from LoopFollow", isOn: $algorithmAllowed)
+                .onChange(of: algorithmAllowed) { _, value in RemoteAlgorithmSettings.setAllowed(value) }
         } header: {
-            Text("Basal Rates (test branch)")
+            Text("Therapy Settings from LoopFollow (test branch)")
         } footer: {
             Text(
-                "Off by default. When on, LoopFollow can replace the basal rates (Settings → Therapy → Basal Rates). Trio checks them like its own editor (00:00 start, half-hour steps, rates the pump supports, never above Max Basal), only accepts them if they were edited from the current rates, sends them to the pump first and shows a notification here."
+                "Both off by default. Basal rates (Settings → Therapy → Basal Rates): checked like Trio's own editor (00:00 start, half-hour steps, rates the pump supports, never above Max Basal) and sent to the pump first. Algorithm settings (Settings → Algorithm): only within the ranges and steps of Trio's own screens; a changed DIA goes to the pump first. Trio only accepts changes made from its current values and shows a notification here for every change."
             )
         }
         .listRowBackground(Color.chart)

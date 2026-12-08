@@ -26,6 +26,10 @@ struct CommandPayload: Decodable, Sendable {
     var basalSchedule: [RemoteBasalSchedule.Entry]?
     /// Fork (libre-1min-display): fingerprint of the basal rates LoopFollow edited.
     var basalFingerprint: String?
+    /// Fork (libre-1min-display): changed algorithm settings for `set_algorithm_settings`.
+    var algorithmSettings: [String: String]?
+    /// Fork (libre-1min-display): fingerprint of the algorithm settings LoopFollow showed.
+    var algorithmFingerprint: String?
     var returnNotification: ReturnNotificationInfo?
 
     struct ReturnNotificationInfo: Decodable, Sendable {
@@ -58,6 +62,8 @@ struct CommandPayload: Decodable, Sendable {
         case enabled
         case basalSchedule = "basal_schedule"
         case basalFingerprint = "basal_fingerprint"
+        case algorithmSettings = "algorithm_settings"
+        case algorithmFingerprint = "algorithm_fingerprint"
         case commandType = "command_type"
         case bolusAmount = "bolus_amount"
         case scheduledTime = "scheduled_time"
@@ -106,6 +112,8 @@ struct CommandPayload: Decodable, Sendable {
             description += "Automatic Insulin Suspend: \(enabled.map { $0 ? "on" : "off" } ?? "unknown")."
         case .setBasalSchedule:
             description += "Basal Rates: \(basalSchedule.map { RemoteBasalSchedule.summary($0) } ?? "none")."
+        case .setAlgorithmSettings:
+            description += "Algorithm Settings: \(algorithmSettings.map { $0.keys.sorted().joined(separator: ", ") } ?? "none")."
         }
 
         if let scheduledTime = scheduledTime {
@@ -134,6 +142,7 @@ extension TrioRemoteControl {
         case cancelInsulinPause = "cancel_insulin_pause"
         case setAutoInsulinPause = "set_auto_insulin_pause"
         case setBasalSchedule = "set_basal_schedule"
+        case setAlgorithmSettings = "set_algorithm_settings"
 
         var description: String {
             switch self {
@@ -157,6 +166,8 @@ extension TrioRemoteControl {
                 return "Automatic Insulin Suspend"
             case .setBasalSchedule:
                 return "Basal Rates"
+            case .setAlgorithmSettings:
+                return "Algorithm Settings"
             }
         }
     }

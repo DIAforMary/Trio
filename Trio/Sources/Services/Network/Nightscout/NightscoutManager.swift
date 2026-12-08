@@ -841,7 +841,7 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                 let teamID = Bundle.main.object(forInfoDictionaryKey: "TeamID") as? String ?? ""
                 let expireDate = BuildDetails.shared.calculateExpirationDate()
 
-                let profileStore = NightscoutProfileStore(
+                var profileStore = NightscoutProfileStore(
                     defaultProfile: defaultProfile,
                     startDate: now,
                     mills: Int(now.timeIntervalSince1970) * 1000,
@@ -855,6 +855,10 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                     teamID: teamID,
                     expirationDate: expireDate
                 )
+                // Fork (libre-1min-display): algorithm settings for LoopFollow.
+                let algorithmSnapshot = RemoteAlgorithmSettings.currentSnapshot()
+                profileStore.trioAlgorithmSettings = algorithmSnapshot?.values
+                profileStore.trioAlgorithmFingerprint = algorithmSnapshot?.fingerprint
 
                 guard let nightscout = nightscoutAPI, isNetworkReachable else {
                     if !isNetworkReachable {
@@ -865,6 +869,7 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                 }
 
                 try await nightscout.uploadProfile(profileStore)
+                if let fingerprint = algorithmSnapshot?.fingerprint { RemoteAlgorithmSettings.didUpload(fingerprint: fingerprint) }
 
                 BuildDetails.shared.recordUploadedExpireDate(expireDate: expireDate)
 

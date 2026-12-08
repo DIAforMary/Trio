@@ -90,6 +90,8 @@ class TrioRemoteControl: Injectable {
             await handleSetAutoInsulinPauseCommand(commandPayload)
         case .setBasalSchedule:
             await handleSetBasalScheduleCommand(commandPayload)
+        case .setAlgorithmSettings:
+            await handleSetAlgorithmSettingsCommand(commandPayload)
         }
     }
 }
