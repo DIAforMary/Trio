@@ -550,6 +550,7 @@ the branch stores no credentials of its own.
 | 4 Dec 2026 | – | Revised: bolus hook moved before the "pump suspended" check (bolus during an automatic suspend now goes through); 60-min pause after a bolus and its note removed; readings up to 5.5 min apart count as in a row; stays armed after 30 min without readings and after a timed suspend on top; last reading kept across restarts; "Last low reading" diagnostics in the settings; 37 suspend tests |
 | 6 Dec 2026 | – | Basal rate change / temp basal / bolus during an automatic suspend: if glucose is still ≤ the limit, insulin is suspended again **at once** (until ≥ the limit). Before, a pump that delivered again counted as "resumed outside" and locked the automatic suspend until glucose was ≥ the limit. Pump state now checked with every minute reading; Trio decides with the readings it already has right after the suspend ended or the bolus was delivered; 11 new tests |
 | 8 Dec 2026 | – | Basal rates from LoopFollow (`set_basal_schedule`): off by default, fingerprint check, editor rules + Max Basal, pump first, notification; 17 tests |
+| 8 Dec 2026 | – | Algorithm settings from LoopFollow (`set_algorithm_settings`): 39 settings, Trio's ranges/steps, off by default, fingerprint via Nightscout profile, DIA to pump first, notification; tests |
 | 30 Nov 2026 | `19461c9` | Automatic insulin pause (15.5), remote on/off command, `AutoInsulinPauseTests` |
 | 30 Nov 2026 | `4514b34` | Fix: project file entry for `TrioRemoteControl+InsulinPause.swift` quoted (Xcode could not open the project) |
 | 30 Nov 2026 | `36e489f`, `c8786f5` | Insulin pause (section 15), remote commands for LoopFollow, 2-min grace period for stale pump status, `InsulinPauseTests` |
@@ -757,3 +758,26 @@ Code: `Services/RemoteControl/TrioRemoteControl+BasalSchedule.swift` (rules, han
 small additions in `CommandPayload.swift`, `TrioRemoteControl.swift` (dispatch) and
 `RemoteControlConfig.swift` (one line for the switch). Tests: `RemoteBasalScheduleTests`
 (in `TrioTests/InsulinPauseTests.swift`, shared fingerprint test vectors with LoopFollow).
+
+
+## Algorithm settings from LoopFollow (8 Dec 2026)
+
+LoopFollow (Remote → Therapy Settings → Autosens / SMB / Dynamic Settings / Target Behavior /
+Additionals) can change the settings of Settings → Algorithm with `set_algorithm_settings`.
+
+| Check | Rule |
+|---|---|
+| Switch | "Allow algorithm setting changes from LoopFollow" (Settings → Services → Remote Control), **off by default** |
+| Settings | Only the 39 listed in `RemoteAlgorithmSettings.all` (38 `Preferences` + DIA); anything else is refused (e.g. Max IOB, Max Bolus) |
+| Values | Within the ranges and steps of Trio's own screens (`PickerSettingsProvider`); one invalid value refuses the whole command |
+| Up to date | Trio uploads all current values and a fingerprint with its Nightscout profile (`trioAlgorithmSettings`, `trioAlgorithmFingerprint`; re-uploaded on the heartbeat when a value changed in Trio). LoopFollow sends that fingerprint back; Trio refuses if its settings changed since |
+| DIA | Like the Additionals screen: delivery limits synced with the pump, then saved with the pump settings; if the pump refuses, nothing is changed |
+| Feedback | Notification on the Trio phone "Algorithm settings changed from LoopFollow"; confirmation to LoopFollow |
+
+Payload: `algorithm_settings: {"autosensMax": "1.3", "enableUAM": "true"}` (only changed values,
+canonical text), `algorithm_fingerprint`.
+
+Code: `Services/RemoteControl/TrioRemoteControl+AlgorithmSettings.swift`; small additions in
+`CommandPayload.swift`, `TrioRemoteControl.swift`, `NightscoutStatus.swift` (two optional fields),
+`NightscoutManager.uploadProfiles` (fills them), `InsulinPauseManager.heartbeat` (re-upload on change).
+Tests: `RemoteAlgorithmSettingsTests`.
