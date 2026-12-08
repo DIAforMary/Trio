@@ -549,6 +549,7 @@ the branch stores no credentials of its own.
 | 4 Dec 2026 | – | Manual suspend notes (started/changed/ended) are retried like the automatic ones (max. 6 h, in order), so LoopFollow's red "Manual insulin suspend" bar also appears after a short loss of internet |
 | 4 Dec 2026 | – | Revised: bolus hook moved before the "pump suspended" check (bolus during an automatic suspend now goes through); 60-min pause after a bolus and its note removed; readings up to 5.5 min apart count as in a row; stays armed after 30 min without readings and after a timed suspend on top; last reading kept across restarts; "Last low reading" diagnostics in the settings; 37 suspend tests |
 | 6 Dec 2026 | – | Basal rate change / temp basal / bolus during an automatic suspend: if glucose is still ≤ the limit, insulin is suspended again **at once** (until ≥ the limit). Before, a pump that delivered again counted as "resumed outside" and locked the automatic suspend until glucose was ≥ the limit. Pump state now checked with every minute reading; Trio decides with the readings it already has right after the suspend ended or the bolus was delivered; 11 new tests |
+| 8 Dec 2026 | – | Basal rates from LoopFollow (`set_basal_schedule`): off by default, fingerprint check, editor rules + Max Basal, pump first, notification; 17 tests |
 | 30 Nov 2026 | `19461c9` | Automatic insulin pause (15.5), remote on/off command, `AutoInsulinPauseTests` |
 | 30 Nov 2026 | `4514b34` | Fix: project file entry for `TrioRemoteControl+InsulinPause.swift` quoted (Xcode could not open the project) |
 | 30 Nov 2026 | `36e489f`, `c8786f5` | Insulin pause (section 15), remote commands for LoopFollow, 2-min grace period for stale pump status, `InsulinPauseTests` |
@@ -733,3 +734,26 @@ the diabetes team.
 
 Stored: UserDefaults `AutoInsulinPause.settings`, `AutoInsulinPause.armed`. Remote command:
 `set_auto_insulin_pause` with `enabled` (true/false).
+
+
+## Basal rates from LoopFollow (8 Dec 2026)
+
+LoopFollow (test branch) can replace Trio's basal rates (Settings → Therapy → Basal Rates)
+with the remote command `set_basal_schedule` (Remote → Basal Rates in LoopFollow).
+
+| Check | Rule |
+|---|---|
+| Switch | "Allow basal rate changes from LoopFollow" in Settings → Services → Remote Control, **off by default** (UserDefaults `TrioRemoteControl.allowRemoteBasalSchedule`) |
+| Security | Same as every remote command: shared secret, AES-GCM, max. 10 min old |
+| Up to date | LoopFollow sends a fingerprint (SHA-256 of `minutes:milliunits;…`, 16 hex) of the rates it started from. Trio refuses if its stored rates differ, so an old command never overwrites newer rates |
+| Rules | Like Trio's basal editor: 1–48 entries, first at 00:00, half-hour steps, in order, > 0 U/h (oref refuses 0), a rate the pump supports, **never above Max Basal** |
+| Apply | Sent to the pump first (`syncBasalRateSchedule`); saved, Nightscout profile and Tidepool updated only if the pump accepted it |
+| Feedback | Notification on the Trio phone "Basal rates changed from LoopFollow"; confirmation to LoopFollow ("Basal rates saved: 4 rates, 22.20 U/day") or the reason for refusing |
+
+Payload: `basal_schedule: [{"minutes": 0, "milliunits": 850}, …]` (0.85 U/h = 850, no decimal
+rounding on the way), `basal_fingerprint`.
+
+Code: `Services/RemoteControl/TrioRemoteControl+BasalSchedule.swift` (rules, handler, switch);
+small additions in `CommandPayload.swift`, `TrioRemoteControl.swift` (dispatch) and
+`RemoteControlConfig.swift` (one line for the switch). Tests: `RemoteBasalScheduleTests`
+(in `TrioTests/InsulinPauseTests.swift`, shared fingerprint test vectors with LoopFollow).
