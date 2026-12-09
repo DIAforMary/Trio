@@ -74,6 +74,7 @@ jobs:
             -only-testing:TrioTests/AutoInsulinPauseRestartTests \
             -only-testing:TrioTests/RemoteBasalScheduleTests \
             -only-testing:TrioTests/RemoteAlgorithmSettingsTests \
+            -only-testing:TrioTests/RemoteTherapyScheduleTests \
             2>&1 | tee xcodebuild-test.log
 
       - name: Show errors

@@ -155,6 +155,7 @@ class TrioRemoteControl: Injectable {
             await handleStartOverrideCommand(commandPayload)
         case .cancelOverride:
             await handleCancelOverrideCommand(commandPayload)
+        // Fork (libre-1min-display)
         case .insulinPause:
             await handleInsulinPauseCommand(commandPayload)
         case .cancelInsulinPause:
@@ -165,6 +166,8 @@ class TrioRemoteControl: Injectable {
             await handleSetBasalScheduleCommand(commandPayload)
         case .setAlgorithmSettings:
             await handleSetAlgorithmSettingsCommand(commandPayload)
+        case .setTherapySchedule:
+            await handleSetTherapyScheduleCommand(commandPayload)
         case .deleteMeal:
             try await handleDeleteMealCommand(commandPayload)
         case .editMeal:
