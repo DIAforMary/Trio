@@ -551,6 +551,7 @@ the branch stores no credentials of its own.
 | 6 Dec 2026 | – | Basal rate change / temp basal / bolus during an automatic suspend: if glucose is still ≤ the limit, insulin is suspended again **at once** (until ≥ the limit). Before, a pump that delivered again counted as "resumed outside" and locked the automatic suspend until glucose was ≥ the limit. Pump state now checked with every minute reading; Trio decides with the readings it already has right after the suspend ended or the bolus was delivered; 11 new tests |
 | 8 Dec 2026 | – | Basal rates from LoopFollow (`set_basal_schedule`): off by default, fingerprint check, editor rules + Max Basal, pump first, notification; 17 tests |
 | 8 Dec 2026 | – | Algorithm settings from LoopFollow (`set_algorithm_settings`): 39 settings, Trio's ranges/steps, off by default, fingerprint via Nightscout profile, DIA to pump first, notification; tests |
+| 9 Dec 2026 | – | Insulin sensitivities, carb ratios and glucose targets from LoopFollow (`set_therapy_schedule`): editor rules, fingerprint via Nightscout profile, shared "basic therapy" switch; tests |
 | 30 Nov 2026 | `19461c9` | Automatic insulin pause (15.5), remote on/off command, `AutoInsulinPauseTests` |
 | 30 Nov 2026 | `4514b34` | Fix: project file entry for `TrioRemoteControl+InsulinPause.swift` quoted (Xcode could not open the project) |
 | 30 Nov 2026 | `36e489f`, `c8786f5` | Insulin pause (section 15), remote commands for LoopFollow, 2-min grace period for stale pump status, `InsulinPauseTests` |
@@ -781,3 +782,21 @@ Code: `Services/RemoteControl/TrioRemoteControl+AlgorithmSettings.swift`; small 
 `CommandPayload.swift`, `TrioRemoteControl.swift`, `NightscoutStatus.swift` (two optional fields),
 `NightscoutManager.uploadProfiles` (fills them), `InsulinPauseManager.heartbeat` (re-upload on change).
 Tests: `RemoteAlgorithmSettingsTests`.
+
+
+## Insulin sensitivities, carb ratios and glucose targets from LoopFollow (9 Dec 2026)
+
+LoopFollow (Remote → Therapy Settings → Basic Therapy) can also replace Trio's Insulin
+Sensitivities, Carb Ratios and Glucose Targets (Settings → Therapy; Units and Limits stay local)
+with `set_therapy_schedule` (`therapy_schedule_kind`: `isf`, `carbRatio`, `target`).
+
+| Check | Rule |
+|---|---|
+| Switch | Same as the basal rates, now called "Allow basic therapy changes from LoopFollow" (off by default) |
+| Rules | Like Trio's editors: 1–48 entries, first at 00:00, half-hour steps; ISF 9–540 mg/dL/U (step 1), carb ratio 1.0–50.0 g/U (step 0.1), target 72–180 mg/dL (step 1, one target: low = high) |
+| Up to date | Trio uploads the three schedules (always mg/dL) and per-schedule fingerprints with its Nightscout profile (`trioTherapySchedules`, `trioTherapyFingerprints`); LoopFollow sends the fingerprint back; Trio refuses if the schedule changed since |
+| Apply | Saved like the editors (mg/dL), observers notified, Nightscout profile and Tidepool updated; notification on the Trio phone |
+
+Code: `Services/RemoteControl/TrioRemoteControl+TherapySchedules.swift`; small additions in
+`CommandPayload.swift`, `TrioRemoteControl.swift`, `NightscoutStatus.swift`, `NightscoutManager.uploadProfiles`.
+Tests: `RemoteTherapyScheduleTests`.

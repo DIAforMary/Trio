@@ -12,6 +12,7 @@
 		078798578DCCEF8EF2080B47 /* TrioRemoteControl+InsulinPause.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C7F8BD8EEB586BBF2489757 /* TrioRemoteControl+InsulinPause.swift */; };
 		8DE5BAE1700A23ECD170035C /* InsulinPauseManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF261BA300990BD02BD2CB90 /* InsulinPauseManager.swift */; };
 		FE52D21950BE28BE87B5AD19 /* TrioRemoteControl+BasalSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = D700BE0194C23C8D7B6C8E3D /* TrioRemoteControl+BasalSchedule.swift */; };
+		5086481E76C481063F375E3B /* TrioRemoteControl+TherapySchedules.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA4885BE6618F43922022F05 /* TrioRemoteControl+TherapySchedules.swift */; };
 		256FFD372386303251749823 /* TrioRemoteControl+AlgorithmSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 456EEE0D61736F3C79A49044 /* TrioRemoteControl+AlgorithmSettings.swift */; };
 		7BFC072790DD5A481E1078E2 /* InsulinPause.swift in Sources */ = {isa = PBXBuildFile; fileRef = E96B84D3F9D7FEDD7AACA31C /* InsulinPause.swift */; };
 		F4280EF3061F2005CA72236B /* MinuteGlucoseChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B171FD2B21BD341DAD2FCED6 /* MinuteGlucoseChartView.swift */; };
@@ -1125,6 +1126,7 @@
 		4C7F8BD8EEB586BBF2489757 /* TrioRemoteControl+InsulinPause.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrioRemoteControl+InsulinPause.swift"; sourceTree = "<group>"; };
 		DF261BA300990BD02BD2CB90 /* InsulinPauseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPauseManager.swift; sourceTree = "<group>"; };
 		D700BE0194C23C8D7B6C8E3D /* TrioRemoteControl+BasalSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrioRemoteControl+BasalSchedule.swift"; sourceTree = "<group>"; };
+		EA4885BE6618F43922022F05 /* TrioRemoteControl+TherapySchedules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrioRemoteControl+TherapySchedules.swift"; sourceTree = "<group>"; };
 		456EEE0D61736F3C79A49044 /* TrioRemoteControl+AlgorithmSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrioRemoteControl+AlgorithmSettings.swift"; sourceTree = "<group>"; };
 		E96B84D3F9D7FEDD7AACA31C /* InsulinPause.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsulinPause.swift; sourceTree = "<group>"; };
 		B171FD2B21BD341DAD2FCED6 /* MinuteGlucoseChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinuteGlucoseChartView.swift; sourceTree = "<group>"; };
@@ -4500,6 +4502,7 @@
 				4C7F8BD8EEB586BBF2489757 /* TrioRemoteControl+InsulinPause.swift */,
 				DF261BA300990BD02BD2CB90 /* InsulinPauseManager.swift */,
 				D700BE0194C23C8D7B6C8E3D /* TrioRemoteControl+BasalSchedule.swift */,
+				EA4885BE6618F43922022F05 /* TrioRemoteControl+TherapySchedules.swift */,
 				456EEE0D61736F3C79A49044 /* TrioRemoteControl+AlgorithmSettings.swift */,
 				E96B84D3F9D7FEDD7AACA31C /* InsulinPause.swift */,
 				DD32CF9B2CC82495003686D6 /* TrioRemoteControl+TempTarget.swift */,
@@ -5863,6 +5866,7 @@
 				078798578DCCEF8EF2080B47 /* TrioRemoteControl+InsulinPause.swift in Sources */,
 				8DE5BAE1700A23ECD170035C /* InsulinPauseManager.swift in Sources */,
 				FE52D21950BE28BE87B5AD19 /* TrioRemoteControl+BasalSchedule.swift in Sources */,
+				5086481E76C481063F375E3B /* TrioRemoteControl+TherapySchedules.swift in Sources */,
 				256FFD372386303251749823 /* TrioRemoteControl+AlgorithmSettings.swift in Sources */,
 				7BFC072790DD5A481E1078E2 /* InsulinPause.swift in Sources */,
 				BD249D922D42FC5300412DEB /* GlucoseSectorChart.swift in Sources */,

@@ -67,6 +67,10 @@ struct NightscoutProfileStore: JSON {
     /// fingerprint, read by the LoopFollow test branch.
     var trioAlgorithmSettings: [String: String]? = nil
     var trioAlgorithmFingerprint: String? = nil
+    /// Fork (libre-1min-display): ISF / carb ratio / target schedules (mg/dL)
+    /// and their fingerprints, read by the LoopFollow test branch.
+    var trioTherapySchedules: [String: [RemoteTherapySchedule.Entry]]? = nil
+    var trioTherapyFingerprints: [String: String]? = nil
 }
 
 struct NightscoutPresetOverride: JSON {

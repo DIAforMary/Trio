@@ -283,7 +283,7 @@ struct RemoteBasalSettingsSection: View {
 
     var body: some View {
         Section {
-            Toggle("Allow basal rate changes from LoopFollow", isOn: $allowed)
+            Toggle("Allow basic therapy changes from LoopFollow", isOn: $allowed)
                 .onChange(of: allowed) { _, value in RemoteBasalSchedule.setAllowed(value) }
             Toggle("Allow algorithm setting changes from LoopFollow", isOn: $algorithmAllowed)
                 .onChange(of: algorithmAllowed) { _, value in RemoteAlgorithmSettings.setAllowed(value) }
@@ -291,7 +291,7 @@ struct RemoteBasalSettingsSection: View {
             Text("Therapy Settings from LoopFollow (test branch)")
         } footer: {
             Text(
-                "Both off by default. Basal rates (Settings → Therapy → Basal Rates): checked like Trio's own editor (00:00 start, half-hour steps, rates the pump supports, never above Max Basal) and sent to the pump first. Algorithm settings (Settings → Algorithm): only within the ranges and steps of Trio's own screens; a changed DIA goes to the pump first. Trio only accepts changes made from its current values and shows a notification here for every change."
+                "Both off by default. Basic therapy (Settings → Therapy: Basal Rates, Insulin Sensitivities, Carb Ratios, Glucose Targets; not Units and Limits): checked like Trio's own editors (00:00 start, half-hour steps, their ranges; basal rates the pump supports, never above Max Basal); basal rates are sent to the pump first. Algorithm settings (Settings → Algorithm): only within the ranges and steps of Trio's own screens; a changed DIA goes to the pump first. Trio only accepts changes made from its current values and shows a notification here for every change."
             )
         }
         .listRowBackground(Color.chart)

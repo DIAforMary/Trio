@@ -859,6 +859,9 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                 let algorithmSnapshot = RemoteAlgorithmSettings.currentSnapshot()
                 profileStore.trioAlgorithmSettings = algorithmSnapshot?.values
                 profileStore.trioAlgorithmFingerprint = algorithmSnapshot?.fingerprint
+                let therapySnapshot = RemoteTherapySchedule.currentSnapshot()
+                profileStore.trioTherapySchedules = therapySnapshot?.schedules
+                profileStore.trioTherapyFingerprints = therapySnapshot?.fingerprints
 
                 guard let nightscout = nightscoutAPI, isNetworkReachable else {
                     if !isNetworkReachable {

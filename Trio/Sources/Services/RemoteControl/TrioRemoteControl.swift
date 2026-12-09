@@ -92,6 +92,8 @@ class TrioRemoteControl: Injectable {
             await handleSetBasalScheduleCommand(commandPayload)
         case .setAlgorithmSettings:
             await handleSetAlgorithmSettingsCommand(commandPayload)
+        case .setTherapySchedule:
+            await handleSetTherapyScheduleCommand(commandPayload)
         }
     }
 }
