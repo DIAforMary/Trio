@@ -168,6 +168,8 @@ struct MealPresetView: View {
             state.carbs += carbs
             state.fat += fat
             state.protein += protein
+            // Fork (libre-1min-display): picked presets as meal name, visible and editable.
+            state.note = MealName.fieldAfterAddingPresets(current: state.note, presets: state.summation)
 
             dismiss()
         }
