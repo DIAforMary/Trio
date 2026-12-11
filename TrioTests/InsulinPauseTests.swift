@@ -1,4 +1,5 @@
 import Foundation
+import LoopKit
 import Testing
 
 @testable import Trio
@@ -1097,5 +1098,164 @@ struct RemoteTherapyScheduleTests {
         #expect(therapy["isf"]?.first?["value"] as? String == "50")
         #expect(therapy["isf"]?.first?["minutes"] as? Int == 0)
         #expect(json["trioTherapyFingerprints"] as? [String: String] == ["isf": "x"])
+    }
+}
+
+@Suite("PumpSiteChange: Omnipod pod change instead of a manual insulin suspend")
+struct PumpSiteChangeTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test("Notes have the fixed texts LoopFollow looks for") func notes() {
+        #expect(PumpSiteChange.startNote == "Pump site change started")
+        #expect(PumpSiteChange.endNotePrefix == "Pump site change ended")
+        #expect(PumpSiteChange.endNoteNewPod == "Pump site change ended: new pod active")
+        #expect(PumpSiteChange.endNoteOtherPump == "Pump site change ended: other pump in use")
+        #expect(PumpSiteChange.endNoteNewPod.hasPrefix(PumpSiteChange.endNotePrefix))
+        #expect(PumpSiteChange.endNoteOtherPump.hasPrefix(PumpSiteChange.endNotePrefix))
+        #expect(!PumpSiteChange.startNote.hasPrefix(PumpSiteChange.endNotePrefix))
+        // Must not look like an insulin suspend note.
+        #expect(!PumpSiteChange.startNote.hasPrefix("Insulin suspend"))
+        #expect(!PumpSiteChange.startNote.hasPrefix(AutoInsulinPause.startNotePrefix))
+    }
+
+    @Test("Starts when the pod is gone, only once") func starts() {
+        #expect(PumpSiteChange.transition(inProgress: false, pod: .noPod) == .start)
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .noPod) == .none)
+    }
+
+    @Test("Ends when a new pod is in use or another pump is used") func ends() {
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .inUse) == .end(note: PumpSiteChange.endNoteNewPod))
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .otherPump) == .end(note: PumpSiteChange.endNoteOtherPump))
+    }
+
+    @Test("Nothing happens while a pod is in use, for other pumps or without pump manager") func noChange() {
+        #expect(PumpSiteChange.transition(inProgress: false, pod: .inUse) == .none)
+        #expect(PumpSiteChange.transition(inProgress: false, pod: .otherPump) == .none)
+        #expect(PumpSiteChange.transition(inProgress: false, pod: .unknown) == .none)
+        // Pump manager removed during the change (switching pumps): keep it running.
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .unknown) == .none)
+    }
+
+    @Test("Every combination gives exactly one well-defined result") func exhaustive() {
+        let all: [PumpSiteChange.PodStatus] = [.inUse, .noPod, .otherPump, .unknown]
+        for pod in all {
+            for inProgress in [false, true] {
+                let t = PumpSiteChange.transition(inProgress: inProgress, pod: pod)
+                switch t {
+                case .start: #expect(!inProgress && pod == .noPod)
+                case .end: #expect(inProgress && (pod == .inUse || pod == .otherPump))
+                case .none: break
+                }
+            }
+        }
+    }
+
+    @Test("A whole pod change: deactivate, discard, pair, prime, active") func sequence() {
+        var inProgress = false
+        var notes: [String] = []
+        let states: [PumpSiteChange.PodStatus] = [.inUse, .inUse, .noPod, .noPod, .unknown, .noPod, .inUse, .inUse]
+        for pod in states {
+            switch PumpSiteChange.transition(inProgress: inProgress, pod: pod) {
+            case .start: inProgress = true; notes.append(PumpSiteChange.startNote)
+            case let .end(note): inProgress = false; notes.append(note)
+            case .none: break
+            }
+        }
+        #expect(notes == [PumpSiteChange.startNote, PumpSiteChange.endNoteNewPod])
+        #expect(!inProgress)
+    }
+
+    @Test("Pod status: other pump manager") func otherPump() {
+        #expect(PumpSiteChange.podStatus(isOmnipod: false, hasPodState: true, basalDeliveryState: .active(now)) == .otherPump)
+        #expect(PumpSiteChange.podStatus(isOmnipod: false, hasPodState: false, basalDeliveryState: nil) == .otherPump)
+        #expect(PumpSiteChange.podStatus(of: nil) == .unknown)
+    }
+
+    @Test("Pod status: no pod state means no pod") func noPodState() {
+        #expect(PumpSiteChange.podStatus(isOmnipod: true, hasPodState: false, basalDeliveryState: .active(now)) == .noPod)
+        #expect(PumpSiteChange.podStatus(isOmnipod: true, hasPodState: false, basalDeliveryState: nil) == .noPod)
+    }
+
+    @Test("Pod status: deactivated / faulted / not set up pod reports .active(.distantPast)") func inactivePod() {
+        #expect(
+            PumpSiteChange.podStatus(isOmnipod: true, hasPodState: true, basalDeliveryState: .active(.distantPast)) == .noPod
+        )
+    }
+
+    @Test("Pod status: a pod that delivers, is suspended or changes state is in use") func podInUse() {
+        let states: [PumpManagerStatus.BasalDeliveryState?] = [
+            .active(now), .active(now.addingTimeInterval(-3 * 86400)), .suspended(now), .suspending, .resuming,
+            .initiatingTempBasal, .cancelingTempBasal, nil
+        ]
+        for state in states {
+            #expect(PumpSiteChange.podStatus(isOmnipod: true, hasPodState: true, basalDeliveryState: state) == .inUse)
+        }
+    }
+
+    @Test("A pod suspended by the user is not a pod change") func suspendedPodIsNotSiteChange() {
+        let pod = PumpSiteChange.podStatus(isOmnipod: true, hasPodState: true, basalDeliveryState: .suspended(now))
+        #expect(PumpSiteChange.transition(inProgress: false, pod: pod) == .none)
+    }
+
+    @Test("Start time is stored and cleared") func persistence() throws {
+        let defaults = try #require(UserDefaults(suiteName: "PumpSiteChangeTests-\(UUID().uuidString)"))
+        #expect(PumpSiteChange.loadSince(defaults) == nil)
+        PumpSiteChange.saveSince(now, defaults)
+        #expect(PumpSiteChange.loadSince(defaults) == now)
+        PumpSiteChange.saveSince(now.addingTimeInterval(60), defaults)
+        #expect(PumpSiteChange.loadSince(defaults) == now.addingTimeInterval(60))
+        PumpSiteChange.saveSince(nil, defaults)
+        #expect(PumpSiteChange.loadSince(defaults) == nil)
+    }
+
+    @Test("Panel text shows the start time") func panelText() {
+        #expect(PumpSiteChange.panelText(since: now) == "since \(InsulinPause.timeText(now))")
+    }
+
+    @Test("Automatic insulin suspend does not start during a pod change") func autoSkips() {
+        var settings = AutoInsulinPause.Settings()
+        settings.enabled = true
+        func context(siteChange: Bool) -> AutoInsulinPause.Context {
+            AutoInsulinPause.Context(
+                settings: settings,
+                latest: .init(id: "b", date: now.addingTimeInterval(-10), mgdl: 70),
+                previous: .init(id: "a", date: now.addingTimeInterval(-70), mgdl: 72),
+                iob: 1, iobDate: now, now: now,
+                pauseRunning: false, pumpSuspended: false, pumpSiteChange: siteChange, armed: true
+            )
+        }
+        #expect(AutoInsulinPause.decide(context(siteChange: true)) == .skip(.pumpSiteChange))
+        if case .start = AutoInsulinPause.decide(context(siteChange: false)) {} else {
+            Issue.record("expected start without pod change")
+        }
+        #expect(!AutoInsulinPause.text(.pumpSiteChange, settings: settings).isEmpty)
+    }
+
+    @Test("Pod change defaults to off in the decision context") func contextDefault() {
+        let c = AutoInsulinPause.Context(
+            settings: .init(), latest: .init(id: "a", date: now, mgdl: 70), previous: nil,
+            iob: nil, iobDate: nil, now: now, pauseRunning: false, pumpSuspended: nil, armed: true
+        )
+        #expect(c.pumpSiteChange == false)
+    }
+
+    @Test("Above the limit stays 'above the limit' even during a pod change") func notLowFirst() {
+        var settings = AutoInsulinPause.Settings()
+        settings.enabled = true
+        let c = AutoInsulinPause.Context(
+            settings: settings, latest: .init(id: "a", date: now, mgdl: 120), previous: nil,
+            iob: nil, iobDate: nil, now: now, pauseRunning: false, pumpSuspended: false, pumpSiteChange: true, armed: true
+        )
+        #expect(AutoInsulinPause.decide(c) == .skip(.notLow))
+    }
+
+    @Test("A suspend ended by a pod change stays armed and decides at once") func endKind() {
+        #expect(AutoInsulinPause.staysArmed(after: .pumpSiteChange))
+        #expect(AutoInsulinPause.decidesAtOnce(after: .pumpSiteChange))
+    }
+
+    @Test("Manual start is refused with a clear message during a pod change") func pauseError() {
+        let text = InsulinPauseManager.PauseError.pumpSiteChange.errorDescription
+        #expect(text == "No pod in use (pump site change).")
     }
 }
