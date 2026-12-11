@@ -378,8 +378,9 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
         debug(.pump, "Pump requested a basal schedule change; not supported")
     }
 
-    func pumpManagerPumpWasReplaced(_: PumpManager) {
+    func pumpManagerPumpWasReplaced(_ pumpManager: PumpManager) {
         info(.pump, "Pump replaced")
+        InsulinPauseManager.pumpStatusChanged(pumpManager) // fork (libre-1min-display): pump site change
     }
 
     var detectedSystemTimeOffset: TimeInterval {
@@ -471,6 +472,7 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
 
         // Before any of the pump-specific branches below, which return early.
         storeBatteryStatus(status)
+        InsulinPauseManager.pumpStatusChanged(pumpManager) // fork (libre-1min-display): pump site change
         pumpStatusStorage.storePumpStatus(status)
 
         switch status.bolusState {

@@ -75,6 +75,9 @@ jobs:
             -only-testing:TrioTests/RemoteBasalScheduleTests \
             -only-testing:TrioTests/RemoteAlgorithmSettingsTests \
             -only-testing:TrioTests/RemoteTherapyScheduleTests \
+            -only-testing:TrioTests/PumpSiteChangeTests \
+            -only-testing:TrioTests/MealNameTests \
+            -only-testing:TrioTests/PumpSiteChangeEdgeTests \
             2>&1 | tee xcodebuild-test.log
 
       - name: Show errors

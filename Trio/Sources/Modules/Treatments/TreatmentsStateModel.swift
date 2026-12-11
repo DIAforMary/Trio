@@ -745,6 +745,8 @@ extension Treatments {
         /// ended up scheduled — a failed bolus still leaves this prefix on the note even though no
         /// alarm fires for it.
         func noteWithMealTimeReminder(reminderArmed: Bool) -> String {
+            // Fork (libre-1min-display): typed note or the picked meal presets as meal name.
+            let note = MealName.note(typed: self.note, presets: summation) ?? ""
             guard reminderArmed, mealTimeReminderMinutes > 0 else { return note }
             let prefix = String(localized: "Meal-time reminder: \(Int(mealTimeReminderMinutes)) min")
             return note.isEmpty ? prefix : "\(prefix). \(note)"
