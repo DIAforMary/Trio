@@ -1,4 +1,5 @@
 import Foundation
+import LoopKit
 import Testing
 
 @testable import Trio
@@ -1097,3 +1098,380 @@ struct RemoteTherapyScheduleTests {
         #expect(json["trioTherapyFingerprints"] as? [String: String] == ["isf": "x"])
     }
 }
+
+@Suite("PumpSiteChange: Omnipod pod change instead of a manual insulin suspend")
+struct PumpSiteChangeTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test("Notes have the fixed texts LoopFollow looks for") func notes() {
+        #expect(PumpSiteChange.startNote == "Pump site change started")
+        #expect(PumpSiteChange.endNotePrefix == "Pump site change ended")
+        #expect(PumpSiteChange.endNoteNewPod == "Pump site change ended: new pod active")
+        #expect(PumpSiteChange.endNoteOtherPump == "Pump site change ended: other pump in use")
+        #expect(PumpSiteChange.endNoteNewPod.hasPrefix(PumpSiteChange.endNotePrefix))
+        #expect(PumpSiteChange.endNoteOtherPump.hasPrefix(PumpSiteChange.endNotePrefix))
+        #expect(!PumpSiteChange.startNote.hasPrefix(PumpSiteChange.endNotePrefix))
+        // Must not look like an insulin suspend note.
+        #expect(!PumpSiteChange.startNote.hasPrefix("Insulin suspend"))
+        #expect(!PumpSiteChange.startNote.hasPrefix(AutoInsulinPause.startNotePrefix))
+    }
+
+    @Test("Starts when the pod is gone, only once") func starts() {
+        #expect(PumpSiteChange.transition(inProgress: false, pod: .noPod) == .start)
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .noPod) == .none)
+    }
+
+    @Test("Ends when a new pod is in use or another pump is used") func ends() {
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .inUse) == .end(note: PumpSiteChange.endNoteNewPod))
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .otherPump) == .end(note: PumpSiteChange.endNoteOtherPump))
+    }
+
+    @Test("Nothing happens while a pod is in use, for other pumps or without pump manager") func noChange() {
+        #expect(PumpSiteChange.transition(inProgress: false, pod: .inUse) == .none)
+        #expect(PumpSiteChange.transition(inProgress: false, pod: .otherPump) == .none)
+        #expect(PumpSiteChange.transition(inProgress: false, pod: .unknown) == .none)
+        // Pump manager removed during the change (switching pumps): keep it running.
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .unknown) == .none)
+    }
+
+    @Test("Every combination gives exactly one well-defined result") func exhaustive() {
+        let all: [PumpSiteChange.PodStatus] = [.inUse, .noPod, .otherPump, .unknown]
+        for pod in all {
+            for inProgress in [false, true] {
+                let t = PumpSiteChange.transition(inProgress: inProgress, pod: pod)
+                switch t {
+                case .start: #expect(!inProgress && pod == .noPod)
+                case .end: #expect(inProgress && (pod == .inUse || pod == .otherPump))
+                case .none: break
+                }
+            }
+        }
+    }
+
+    @Test("A whole pod change: deactivate, discard, pair, prime, active") func sequence() {
+        var inProgress = false
+        var notes: [String] = []
+        let states: [PumpSiteChange.PodStatus] = [.inUse, .inUse, .noPod, .noPod, .unknown, .noPod, .inUse, .inUse]
+        for pod in states {
+            switch PumpSiteChange.transition(inProgress: inProgress, pod: pod) {
+            case .start: inProgress = true; notes.append(PumpSiteChange.startNote)
+            case let .end(note): inProgress = false; notes.append(note)
+            case .none: break
+            }
+        }
+        #expect(notes == [PumpSiteChange.startNote, PumpSiteChange.endNoteNewPod])
+        #expect(!inProgress)
+    }
+
+    @Test("Pod status: other pump manager") func otherPump() {
+        #expect(PumpSiteChange.podStatus(isOmnipod: false, hasPodState: true, basalDeliveryState: .active(now)) == .otherPump)
+        #expect(PumpSiteChange.podStatus(isOmnipod: false, hasPodState: false, basalDeliveryState: nil) == .otherPump)
+        #expect(PumpSiteChange.podStatus(of: nil) == .unknown)
+    }
+
+    @Test("Pod status: no pod state means no pod") func noPodState() {
+        #expect(PumpSiteChange.podStatus(isOmnipod: true, hasPodState: false, basalDeliveryState: .active(now)) == .noPod)
+        #expect(PumpSiteChange.podStatus(isOmnipod: true, hasPodState: false, basalDeliveryState: nil) == .noPod)
+    }
+
+    @Test("Pod status: deactivated / faulted / not set up pod reports .active(.distantPast)") func inactivePod() {
+        #expect(
+            PumpSiteChange.podStatus(isOmnipod: true, hasPodState: true, basalDeliveryState: .active(.distantPast)) == .noPod
+        )
+    }
+
+    @Test("Pod status: a pod that delivers, is suspended or changes state is in use") func podInUse() {
+        let states: [PumpManagerStatus.BasalDeliveryState?] = [
+            .active(now), .active(now.addingTimeInterval(-3 * 86400)), .suspended(now), .suspending, .resuming,
+            .initiatingTempBasal, .cancelingTempBasal, nil
+        ]
+        for state in states {
+            #expect(PumpSiteChange.podStatus(isOmnipod: true, hasPodState: true, basalDeliveryState: state) == .inUse)
+        }
+    }
+
+    @Test("A pod suspended by the user is not a pod change") func suspendedPodIsNotSiteChange() {
+        let pod = PumpSiteChange.podStatus(isOmnipod: true, hasPodState: true, basalDeliveryState: .suspended(now))
+        #expect(PumpSiteChange.transition(inProgress: false, pod: pod) == .none)
+    }
+
+    @Test("Start time is stored and cleared") func persistence() throws {
+        let defaults = try #require(UserDefaults(suiteName: "PumpSiteChangeTests-\(UUID().uuidString)"))
+        #expect(PumpSiteChange.loadSince(defaults) == nil)
+        PumpSiteChange.saveSince(now, defaults)
+        #expect(PumpSiteChange.loadSince(defaults) == now)
+        PumpSiteChange.saveSince(now.addingTimeInterval(60), defaults)
+        #expect(PumpSiteChange.loadSince(defaults) == now.addingTimeInterval(60))
+        PumpSiteChange.saveSince(nil, defaults)
+        #expect(PumpSiteChange.loadSince(defaults) == nil)
+    }
+
+    @Test("Panel text shows the start time") func panelText() {
+        #expect(PumpSiteChange.panelText(since: now) == "since \(InsulinPause.timeText(now))")
+    }
+
+    @Test("Automatic insulin suspend does not start during a pod change") func autoSkips() {
+        var settings = AutoInsulinPause.Settings()
+        settings.enabled = true
+        func context(siteChange: Bool) -> AutoInsulinPause.Context {
+            AutoInsulinPause.Context(
+                settings: settings,
+                latest: .init(id: "b", date: now.addingTimeInterval(-10), mgdl: 70),
+                previous: .init(id: "a", date: now.addingTimeInterval(-70), mgdl: 72),
+                iob: 1, iobDate: now, now: now,
+                pauseRunning: false, pumpSuspended: false, pumpSiteChange: siteChange, armed: true
+            )
+        }
+        #expect(AutoInsulinPause.decide(context(siteChange: true)) == .skip(.pumpSiteChange))
+        if case .start = AutoInsulinPause.decide(context(siteChange: false)) {} else {
+            Issue.record("expected start without pod change")
+        }
+        #expect(!AutoInsulinPause.text(.pumpSiteChange, settings: settings).isEmpty)
+    }
+
+    @Test("Pod change defaults to off in the decision context") func contextDefault() {
+        let c = AutoInsulinPause.Context(
+            settings: .init(), latest: .init(id: "a", date: now, mgdl: 70), previous: nil,
+            iob: nil, iobDate: nil, now: now, pauseRunning: false, pumpSuspended: nil, armed: true
+        )
+        #expect(c.pumpSiteChange == false)
+    }
+
+    @Test("Above the limit stays 'above the limit' even during a pod change") func notLowFirst() {
+        var settings = AutoInsulinPause.Settings()
+        settings.enabled = true
+        let c = AutoInsulinPause.Context(
+            settings: settings, latest: .init(id: "a", date: now, mgdl: 120), previous: nil,
+            iob: nil, iobDate: nil, now: now, pauseRunning: false, pumpSuspended: false, pumpSiteChange: true, armed: true
+        )
+        #expect(AutoInsulinPause.decide(c) == .skip(.notLow))
+    }
+
+    @Test("A suspend ended by a pod change stays armed and decides at once") func endKind() {
+        #expect(AutoInsulinPause.staysArmed(after: .pumpSiteChange))
+        #expect(AutoInsulinPause.decidesAtOnce(after: .pumpSiteChange))
+    }
+
+    @Test("Manual start is refused with a clear message during a pod change") func pauseError() {
+        let text = InsulinPauseManager.PauseError.pumpSiteChange.errorDescription
+        #expect(text == "No pod in use (pump site change).")
+    }
+}
+
+@Suite("MealName: meal name with the carb entry")
+struct MealNameTests {
+    @Test("A typed note wins over presets") func typedWins() {
+        #expect(MealName.note(typed: "Lasagne", presets: ["Pizza"]) == "Lasagne")
+    }
+
+    @Test("Typed note is trimmed and kept on one line") func cleanTyped() {
+        #expect(MealName.note(typed: "  Pasta \n", presets: []) == "Pasta")
+        #expect(MealName.note(typed: "Pasta\nSalad", presets: []) == "Pasta Salad")
+        #expect(MealName.clean("\r\n Soup \t") == "Soup")
+    }
+
+    @Test("Empty or blank note falls back to presets") func blankFallsBack() {
+        #expect(MealName.note(typed: "", presets: ["Pizza"]) == "Pizza")
+        #expect(MealName.note(typed: "   ", presets: ["Pizza"]) == "Pizza")
+        #expect(MealName.note(typed: nil, presets: ["Pizza"]) == "Pizza")
+    }
+
+    @Test("Presets keep the order they were picked, with counts") func presets() {
+        #expect(MealName.note(typed: nil, presets: ["Pizza", "Apple", "Pizza"]) == "2× Pizza, Apple")
+        #expect(MealName.note(typed: nil, presets: ["Apple", "Pizza", "Pizza", "Pizza"]) == "Apple, 3× Pizza")
+        #expect(MealName.note(typed: nil, presets: ["Bread"]) == "Bread")
+    }
+
+    @Test("Blank preset names are skipped and names are trimmed") func blankPresets() {
+        #expect(MealName.note(typed: nil, presets: ["", " ", "Pizza "]) == "Pizza")
+        #expect(MealName.note(typed: nil, presets: [" Pizza", "Pizza"]) == "2× Pizza")
+    }
+
+    @Test("Nothing typed and no presets: no note") func nothing() {
+        #expect(MealName.note(typed: nil, presets: []) == nil)
+        #expect(MealName.note(typed: "", presets: ["", "  "]) == nil)
+        #expect(MealName.clean(nil) == nil)
+        #expect(MealName.clean("") == nil)
+    }
+
+    @Test("Long names are cut to the maximum length with …") func limit() {
+        let long = String(repeating: "x", count: 80)
+        let note = MealName.note(typed: long, presets: [])
+        #expect(note?.count == MealName.maximumLength)
+        #expect(note?.hasSuffix("…") == true)
+        let exact = String(repeating: "y", count: MealName.maximumLength)
+        #expect(MealName.limited(exact) == exact)
+        let many = (1 ... 20).map { "Dish \($0)" }
+        #expect((MealName.note(typed: nil, presets: many)?.count ?? 0) <= MealName.maximumLength)
+    }
+
+    @Test("Maximum length is above upstream's 25 characters") func maximum() {
+        #expect(MealName.maximumLength == 50)
+    }
+
+    @Test("Remote meal: 📡 marker, plus the name from LoopFollow") func remote() {
+        #expect(MealName.remoteNote(name: nil) == "📡")
+        #expect(MealName.remoteNote(name: "") == "📡")
+        #expect(MealName.remoteNote(name: "  ") == "📡")
+        #expect(MealName.remoteNote(name: "Pizza") == "📡 Pizza")
+        #expect(MealName.remoteNote(name: " Pizza\n") == "📡 Pizza")
+        let long = MealName.remoteNote(name: String(repeating: "z", count: 80))
+        #expect(long.count == MealName.maximumLength)
+        #expect(long.hasPrefix("📡 "))
+    }
+
+    @Test("The meal command decodes the meal name") func decodesMealName() throws {
+        let json = #"""
+        {"user":"LoopFollow","command_type":"meal","timestamp":1800000000,"carbs":40,"fat":10,"protein":5,
+         "meal_name":"Pizza"}
+        """#
+        let payload = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(payload.commandType == .meal)
+        #expect(payload.mealName == "Pizza")
+        #expect(payload.carbs == 40)
+        #expect(payload.humanReadableDescription().contains("Name: Pizza."))
+    }
+
+    @Test("A meal command without a name still decodes (older LoopFollow)") func decodesWithoutName() throws {
+        let json = #"""
+        {"user":"LoopFollow","command_type":"meal","timestamp":1800000000,"carbs":40}
+        """#
+        let payload = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(payload.mealName == nil)
+        #expect(!payload.humanReadableDescription().contains("Name:"))
+        #expect(MealName.remoteNote(name: payload.mealName) == "📡")
+    }
+}
+
+@Suite("PumpSiteChange + MealName: deeper edge cases")
+struct PumpSiteChangeEdgeTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test("Restart during a pod change: stored start + still no pod → nothing new is sent") func restartNoPod() {
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .noPod) == .none)
+    }
+
+    @Test("Restart during a pod change: stored start + new pod already active → end note") func restartNewPod() {
+        #expect(PumpSiteChange.transition(inProgress: true, pod: .inUse) == .end(note: PumpSiteChange.endNoteNewPod))
+    }
+
+    @Test("Pod faults and is replaced twice in a row: two start/end pairs") func twoChanges() {
+        var inProgress = false
+        var notes: [String] = []
+        for pod in [PumpSiteChange.PodStatus.inUse, .noPod, .inUse, .noPod, .noPod, .inUse] {
+            switch PumpSiteChange.transition(inProgress: inProgress, pod: pod) {
+            case .start: inProgress = true; notes.append(PumpSiteChange.startNote)
+            case let .end(note): inProgress = false; notes.append(note)
+            case .none: break
+            }
+        }
+        #expect(notes == [
+            PumpSiteChange.startNote, PumpSiteChange.endNoteNewPod,
+            PumpSiteChange.startNote, PumpSiteChange.endNoteNewPod
+        ])
+    }
+
+    @Test("Switch from Omnipod to another pump during the change ends it once") func switchPump() {
+        var inProgress = true
+        var notes: [String] = []
+        for pod in [PumpSiteChange.PodStatus.unknown, .otherPump, .otherPump] {
+            if case let .end(note) = PumpSiteChange.transition(inProgress: inProgress, pod: pod) {
+                inProgress = false
+                notes.append(note)
+            }
+        }
+        #expect(notes == [PumpSiteChange.endNoteOtherPump])
+    }
+
+    @Test("Only .distantPast marks an inactive pod; any real date is a pod in use") func distantPastOnly() {
+        #expect(PumpSiteChange.podStatus(isOmnipod: true, hasPodState: true, basalDeliveryState: .active(.distantFuture)) == .inUse)
+        #expect(PumpSiteChange.podStatus(isOmnipod: true, hasPodState: true, basalDeliveryState: .active(Date(timeIntervalSince1970: 0))) == .inUse)
+        #expect(PumpSiteChange.podStatus(isOmnipod: true, hasPodState: true, basalDeliveryState: .suspended(.distantPast)) == .inUse)
+    }
+
+    @Test("Stored start survives a different defaults suite (keys are per suite)") func persistenceIsolation() throws {
+        let a = try #require(UserDefaults(suiteName: "PumpSiteChangeEdgeA-\(UUID().uuidString)"))
+        let b = try #require(UserDefaults(suiteName: "PumpSiteChangeEdgeB-\(UUID().uuidString)"))
+        PumpSiteChange.saveSince(now, a)
+        #expect(PumpSiteChange.loadSince(b) == nil)
+        #expect(PumpSiteChange.loadSince(a) == now)
+        PumpSiteChange.saveSince(nil, a)
+        PumpSiteChange.saveSince(nil, a) // clearing twice is harmless
+        #expect(PumpSiteChange.loadSince(a) == nil)
+    }
+
+    @Test("Every skip reason with pod change still has a text") func skipTexts() {
+        let settings = AutoInsulinPause.Settings()
+        let all: [AutoInsulinPause.Skip] = [.pumpSiteChange, .pumpSuspended, .alreadyPaused, .notRearmed, .bolusRunning]
+        for skip in all {
+            #expect(!AutoInsulinPause.text(skip, settings: settings).isEmpty)
+        }
+    }
+
+    @Test("Pod change is checked before 'pump suspended' (deactivated pod is suspended)") func orderOfChecks() {
+        var settings = AutoInsulinPause.Settings()
+        settings.enabled = true
+        let c = AutoInsulinPause.Context(
+            settings: settings,
+            latest: .init(id: "b", date: now.addingTimeInterval(-10), mgdl: 70),
+            previous: .init(id: "a", date: now.addingTimeInterval(-70), mgdl: 72),
+            iob: 1, iobDate: now, now: now,
+            pauseRunning: false, pumpSuspended: true, pumpSiteChange: true, armed: true
+        )
+        #expect(AutoInsulinPause.decide(c) == .skip(.pumpSiteChange))
+    }
+
+    @Test("A running suspend wins over the pod change in the skip order") func runningFirst() {
+        var settings = AutoInsulinPause.Settings()
+        settings.enabled = true
+        let c = AutoInsulinPause.Context(
+            settings: settings,
+            latest: .init(id: "b", date: now.addingTimeInterval(-10), mgdl: 70),
+            previous: .init(id: "a", date: now.addingTimeInterval(-70), mgdl: 72),
+            iob: 1, iobDate: now, now: now,
+            pauseRunning: true, pumpSuspended: false, pumpSiteChange: true, armed: true
+        )
+        #expect(AutoInsulinPause.decide(c) == .skip(.alreadyPaused))
+    }
+
+    @Test("Meal name: one character over the limit is cut with …") func mealBoundary() {
+        let over = String(repeating: "a", count: MealName.maximumLength + 1)
+        #expect(MealName.limited(over) == String(repeating: "a", count: MealName.maximumLength - 1) + "…")
+        #expect(MealName.limited("") == "")
+    }
+
+    @Test("Meal name: emoji count as one character each") func mealEmoji() {
+        let pizzas = String(repeating: "🍕", count: MealName.maximumLength)
+        #expect(MealName.note(typed: pizzas, presets: []) == pizzas)
+    }
+
+    @Test("Meal name: tabs inside are kept, around are trimmed") func mealTabs() {
+        #expect(MealName.clean("\tPizza\tMargherita\t") == "Pizza\tMargherita")
+    }
+
+    @Test("Meal name: preset names are case-sensitive (different presets)") func mealCase() {
+        #expect(MealName.note(typed: nil, presets: ["pizza", "Pizza"]) == "pizza, Pizza")
+    }
+
+    @Test("Meal name: count of 10+ is shown in full") func mealCount() {
+        #expect(MealName.note(typed: nil, presets: Array(repeating: "Cracker", count: 12)) == "12× Cracker")
+    }
+
+    @Test("Meal name: a long preset list is cut, never longer than the limit") func mealListLimit() {
+        let presets = ["Spaghetti Bolognese", "Garden Salad", "Tiramisu", "Espresso"]
+        let note = MealName.note(typed: nil, presets: presets)
+        #expect(note == MealName.limited("Spaghetti Bolognese, Garden Salad, Tiramisu, Espresso"))
+        #expect((note?.count ?? 0) <= MealName.maximumLength)
+    }
+
+    @Test("Meal command: blank meal_name is not added to the description") func blankNameDescription() throws {
+        let json = #"""
+        {"user":"LoopFollow","command_type":"meal","timestamp":1800000000,"carbs":40,"meal_name":"   "}
+        """#
+        let payload = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(payload.mealName == "   ")
+        #expect(!payload.humanReadableDescription().contains("Name:"))
+        #expect(MealName.remoteNote(name: payload.mealName) == "📡")
+    }
+}
+

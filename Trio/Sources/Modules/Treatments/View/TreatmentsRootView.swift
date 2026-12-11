@@ -426,8 +426,8 @@ extension Treatments {
                                     Image(systemName: "square.and.pencil")
                                     TextFieldWithToolBarString(
                                         text: $state.note,
-                                        placeholder: String(localized: "Note..."),
-                                        maxLength: 25
+                                        placeholder: String(localized: "Meal name / note..."),
+                                        maxLength: MealName.maximumLength // fork (libre-1min-display), upstream 25
                                     )
                                 }
                             }.listRowBackground(Color.chart)

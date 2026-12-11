@@ -39,6 +39,8 @@ import UserNotifications
     /// The last decision about a low reading, e.g. "12:01 · 78 mg/dL · started",
     /// shown in the settings so a missed start can be explained.
     @Published private(set) var lastDecision: String?
+    /// Omnipod pod change running since (no pod in use); see `PumpSiteChange`.
+    @Published private(set) var pumpSiteChangeSince: Date? = PumpSiteChange.loadSince()
     /// No automatic start until this time: a manual bolus is on its way to the pump.
     private var manualBolusUntil: Date?
     /// Watches a manual bolus until the pump has delivered it, then decides.
@@ -49,6 +51,7 @@ import UserNotifications
         case alreadySuspended
         case invalidDuration
         case notActive
+        case pumpSiteChange
 
         var errorDescription: String? {
             switch self {
@@ -56,6 +59,7 @@ import UserNotifications
             case .alreadySuspended: return String(localized: "The pump is already suspended.")
             case .invalidDuration: return String(localized: "Duration must be 5 to 120 minutes.")
             case .notActive: return String(localized: "No insulin suspend is running.")
+            case .pumpSiteChange: return String(localized: "No pod in use (pump site change).")
             }
         }
     }
@@ -105,6 +109,7 @@ import UserNotifications
         Task { @MainActor in
             let manager = InsulinPauseManager.shared
             if let pumpManager { manager.pumpManager = pumpManager }
+            await manager.updatePumpSiteChange(now: now)
             await manager.check(now: now)
             await manager.retryPendingNotes()
             await RemoteAlgorithmSettings.uploadIfChanged()
@@ -203,6 +208,7 @@ import UserNotifications
             now: now,
             pauseRunning: state != nil,
             pumpSuspended: currentPumpManager().flatMap { pumpSuspended($0) },
+            pumpSiteChange: pumpSiteChangeSince != nil,
             armed: autoArmed,
             manualBolusPending: (manualBolusUntil ?? .distantPast) > now,
             bolusInProgress: currentPumpManager().map { bolusInProgress($0) } ?? false
@@ -346,6 +352,7 @@ import UserNotifications
             return timed
         }
 
+        if pumpSiteChangeSince != nil { throw PauseError.pumpSiteChange }
         if pumpSuspended(pump) == true { throw PauseError.alreadySuspended }
         try await suspendPump(pump)
 
@@ -362,6 +369,7 @@ import UserNotifications
     /// Starts an automatic suspend without fixed end (ends at the first reading ≥ the threshold).
     private func startAutomatic(reason: String, readingDate: Date, mgdl: Int) async throws {
         guard let pump = currentPumpManager() else { throw PauseError.noPump }
+        if pumpSiteChangeSince != nil { throw PauseError.pumpSiteChange }
         if pumpSuspended(pump) == true { throw PauseError.alreadySuspended }
         let now = Date()
         try await suspendPump(pump)
@@ -404,6 +412,8 @@ import UserNotifications
     ///   has. `false` when a new reading is about to decide anyway.
     func check(now: Date, decide: Bool = true) async {
         guard !isBusy else { return }
+        // No pod: nothing to resume, and the pump looks "delivering" (see PumpSiteChange).
+        guard pumpSiteChangeSince == nil else { return }
         let pump = currentPumpManager()
         switch InsulinPause.nextAction(state: state, now: now, pumpSuspended: pump.flatMap { pumpSuspended($0) }) {
         case .none:
@@ -466,7 +476,7 @@ import UserNotifications
     ///   ended it on purpose (Resume in Trio/LoopFollow, or in the pump
     ///   settings) does it wait for glucose at or above the limit before it can
     ///   start again; after every other end the next two low readings start it.
-    private func finish(end: AutoInsulinPause.EndKind?) {
+    func finish(end: AutoInsulinPause.EndKind?) {
         if state?.isAutomatic == true, let end, !AutoInsulinPause.staysArmed(after: end) { setArmed(false) }
         removeNoReadingsNotifications()
         lastError = nil
@@ -637,7 +647,7 @@ import UserNotifications
     /// Start/change/end notes of an automatic or manual suspend (LoopFollow's
     /// red bar). Kept and retried on the next heartbeats if the upload fails
     /// (max. 6 h), in order, so an end note never arrives before its start note.
-    private func uploadMarker(_ note: String) async {
+    func uploadMarker(_ note: String) async {
         var pending = loadPendingNotes()
         pending.append(PendingNote(note: note, date: Date()))
         savePendingNotes(pending)
@@ -667,6 +677,51 @@ import UserNotifications
             UserDefaults.standard.removeObject(forKey: Self.pendingNotesKey)
         } else if let data = try? JSONEncoder().encode(notes) {
             UserDefaults.standard.set(data, forKey: Self.pendingNotesKey)
+        }
+    }
+}
+
+// MARK: - Pump site change (fork, see PumpSiteChange)
+
+extension InsulinPauseManager {
+    /// Called by `DeviceDataManager` when the pump status changes or a new pod
+    /// was paired.
+    nonisolated static func pumpStatusChanged(_ pumpManager: PumpManager?) {
+        Task { @MainActor in
+            let manager = InsulinPauseManager.shared
+            if let pumpManager { manager.pumpManager = pumpManager }
+            await manager.updatePumpSiteChange(now: Date())
+        }
+    }
+
+    /// Starts or ends the pod change from the pump manager's pod status.
+    func updatePumpSiteChange(now: Date) async {
+        await applyPumpSiteChange(PumpSiteChange.podStatus(of: currentPumpManager()), now: now)
+    }
+
+    func applyPumpSiteChange(_ pod: PumpSiteChange.PodStatus, now: Date) async {
+        switch PumpSiteChange.transition(inProgress: pumpSiteChangeSince != nil, pod: pod) {
+        case .none:
+            break
+        case .start:
+            debug(.apsManager, "Pump site change started (no pod in use)")
+            pumpSiteChangeSince = now
+            PumpSiteChange.saveSince(now)
+            if let running = state {
+                // There is no pod to resume; the new pod starts delivering on its own.
+                finish(end: .pumpSiteChange)
+                await uploadMarker(
+                    running.isAutomatic
+                        ? "\(AutoInsulinPause.endNotePrefix): pump site change"
+                        : "Insulin suspend ended: pump site change"
+                )
+            }
+            await uploadMarker(PumpSiteChange.startNote)
+        case let .end(note):
+            debug(.apsManager, "Pump site change ended (\(note))")
+            pumpSiteChangeSince = nil
+            PumpSiteChange.saveSince(nil)
+            await uploadMarker(note)
         }
     }
 }

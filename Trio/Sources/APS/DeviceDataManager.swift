@@ -354,8 +354,9 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
         debug(.deviceManager, "pumpManagerBasalRateChange")
     }
 
-    func pumpManagerPumpWasReplaced(_: PumpManager) {
+    func pumpManagerPumpWasReplaced(_ pumpManager: PumpManager) {
         debug(.deviceManager, "pumpManagerPumpWasReplaced")
+        InsulinPauseManager.pumpStatusChanged(pumpManager) // fork (libre-1min-display): pump site change
     }
 
     var detectedSystemTimeOffset: TimeInterval {
@@ -433,6 +434,7 @@ extension BaseDeviceDataManager: PumpManagerDelegate {
 
         // Before any of the pump-specific branches below, which return early.
         storeBatteryStatus(status)
+        InsulinPauseManager.pumpStatusChanged(pumpManager) // fork (libre-1min-display): pump site change
         // TODO: - remove this after ensuring that NS still gets the same infos from Core Data
         storage.save(status.pumpStatus, as: OpenAPS.Monitor.status)
 

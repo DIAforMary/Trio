@@ -800,3 +800,29 @@ with `set_therapy_schedule` (`therapy_schedule_kind`: `isf`, `carbRatio`, `targe
 Code: `Services/RemoteControl/TrioRemoteControl+TherapySchedules.swift`; small additions in
 `CommandPayload.swift`, `TrioRemoteControl.swift`, `NightscoutStatus.swift`, `NightscoutManager.uploadProfiles`.
 Tests: `RemoteTherapyScheduleTests`.
+
+## Omnipod pod change: "Pump site change" instead of a manual insulin suspend (11 Dec 2026)
+
+Deactivating a pod suspends it. That suspend reached Nightscout as a `PumpSuspend` note without a resume, so LoopFollow showed a red "Manual insulin suspend" for the whole pod change.
+
+- `PumpSiteChange` (`Trio/Sources/Services/RemoteControl/PumpSiteChange.swift`) reads the Omnipod pump manager on every pump status update and when a new pod is paired (`DeviceDataManager`):
+  - no pod in use (no pod state, or `basalDeliveryState == .active(.distantPast)`: deactivated, faulted or not set up) → note `Pump site change started`, yellow "Pump site change · since …" panel on the home screen;
+  - pod in use again → note `Pump site change ended: new pod active`; switched to another pump → `Pump site change ended: other pump in use`.
+- The start time is stored, so a restart during the change keeps it.
+- During the change:
+  - a running insulin suspend ends (end kind `pumpSiteChange`, note `… ended: pump site change`);
+  - the automatic insulin suspend does not start (skip reason "pump site change");
+  - a manual suspend is refused ("No pod in use (pump site change).");
+  - the suspend check does nothing (there is no pod to resume).
+- Notes go through the same retried note queue as the suspend notes.
+- Tests: `PumpSiteChangeTests`, `PumpSiteChangeEdgeTests`.
+
+## Meal name with the carb entry (11 Dec 2026)
+
+Trio already uploads a carb entry's note to Nightscout (`notes` and `foodType`).
+
+- The note field in the meal screen is now "Meal name / note…", up to 50 characters (upstream 25).
+- If nothing is typed, the picked meal presets become the name, in the order they were picked, with counts (e.g. `2× Pizza, Apple`).
+- A remote meal from LoopFollow may carry `meal_name`; Trio stores `📡 <name>` (only `📡` without a name, as upstream).
+- `MealName` is in `PumpSiteChange.swift`.
+- Tests: `MealNameTests`, `PumpSiteChangeEdgeTests`.

@@ -711,7 +711,8 @@ extension Treatments {
                     carbs: carbs,
                     fat: fat,
                     protein: protein,
-                    note: note,
+                    // Fork (libre-1min-display): typed note or the picked meal presets as meal name.
+                    note: MealName.note(typed: note, presets: summation) ?? "",
                     enteredBy: CarbsEntry.local,
                     isFPU: false,
                     fpuID: fat > 0 || protein > 0 ? UUID().uuidString : nil

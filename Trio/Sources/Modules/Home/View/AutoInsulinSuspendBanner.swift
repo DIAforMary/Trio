@@ -18,9 +18,39 @@ struct AutoInsulinSuspendBanner<Fallback: View>: View {
     var body: some View {
         if let state = manager.state {
             panel(state)
+        } else if let since = manager.pumpSiteChangeSince {
+            siteChangePanel(since: since)
         } else {
             fallback()
         }
+    }
+
+    /// Yellow "Pump site change" panel while no pod is in use (see `PumpSiteChange`).
+    private func siteChangePanel(since: Date) -> some View {
+        HStack {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.yellow)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Color.yellow.opacity(0.18)))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Pump site change")
+                    .font(.subheadline).fontWeight(.semibold)
+                    .foregroundStyle(Color.yellow)
+                Text(PumpSiteChange.panelText(since: since))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .frame(height: HomeLayout.bottomPanelHeight)
+        .glassPanel(tint: .yellow, tintOpacity: 0.22, strokeOpacity: 0.45)
+        .accessibilityElement(children: .combine)
     }
 
     private func panel(_ state: InsulinPause.State) -> some View {

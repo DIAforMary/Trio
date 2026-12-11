@@ -245,6 +245,8 @@ enum AutoInsulinPause {
         var now: Date
         var pauseRunning: Bool
         var pumpSuspended: Bool?
+        /// Fork: an Omnipod pod change is running (no pod in use).
+        var pumpSiteChange = false
         /// `false` after an automatic suspend ended, until glucose was at or
         /// above the threshold again.
         var armed: Bool
@@ -269,6 +271,7 @@ enum AutoInsulinPause {
         case iobTooLow
         case alreadyPaused
         case pumpSuspended
+        case pumpSiteChange
         case notRearmed
         case bolusRunning
     }
@@ -284,6 +287,8 @@ enum AutoInsulinPause {
         /// The pump delivers again without the suspend having ended: a basal
         /// rate change, a (manual) temp basal, or resumed in the pump settings.
         case pumpResumedOutside
+        /// The pod was deactivated for a pod change (see `PumpSiteChange`).
+        case pumpSiteChange
     }
 
     /// After which endings the automatic suspend may start again right away
@@ -298,6 +303,7 @@ enum AutoInsulinPause {
              .manualBolus,
              .noReadings,
              .pumpResumedOutside,
+             .pumpSiteChange,
              .replacedByTimedSuspend: return true
         case .userResumed: return false
         }
@@ -320,6 +326,7 @@ enum AutoInsulinPause {
         case .iobTooLow: return String(localized: "IOB below the minimum")
         case .alreadyPaused: return String(localized: "an insulin suspend is already running")
         case .pumpSuspended: return String(localized: "pump already suspended")
+        case .pumpSiteChange: return String(localized: "pump site change (no pod in use)")
         case .notRearmed: return String(localized: "waiting for glucose ≥ \(settings.thresholdMgdl) mg/dL after a cancelled suspend")
         case .bolusRunning: return String(localized: "bolus being delivered")
         }
@@ -336,6 +343,7 @@ enum AutoInsulinPause {
               c.latest.date.timeIntervalSince(previous.date) <= maximumConfirmGap
         else { return .skip(.notConfirmed) }
         guard !c.pauseRunning else { return .skip(.alreadyPaused) }
+        guard !c.pumpSiteChange else { return .skip(.pumpSiteChange) }
         guard c.pumpSuspended != true else { return .skip(.pumpSuspended) }
         guard c.armed else { return .skip(.notRearmed) }
         guard !c.manualBolusPending, !c.bolusInProgress else { return .skip(.bolusRunning) }

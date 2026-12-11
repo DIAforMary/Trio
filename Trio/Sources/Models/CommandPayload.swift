@@ -34,6 +34,8 @@ struct CommandPayload: Decodable, Sendable {
     var therapyScheduleKind: RemoteTherapySchedule.Kind?
     var therapySchedule: [RemoteTherapySchedule.Entry]?
     var therapyFingerprint: String?
+    /// Fork (libre-1min-display): meal name typed in LoopFollow for `meal`.
+    var mealName: String?
     var returnNotification: ReturnNotificationInfo?
 
     struct ReturnNotificationInfo: Decodable, Sendable {
@@ -71,6 +73,7 @@ struct CommandPayload: Decodable, Sendable {
         case therapyScheduleKind = "therapy_schedule_kind"
         case therapySchedule = "therapy_schedule"
         case therapyFingerprint = "therapy_fingerprint"
+        case mealName = "meal_name"
         case commandType = "command_type"
         case bolusAmount = "bolus_amount"
         case scheduledTime = "scheduled_time"
@@ -102,6 +105,7 @@ struct CommandPayload: Decodable, Sendable {
             let fatDesc = fat != nil ? "\(fat!)g fat" : "unknown fat"
             let proteinDesc = protein != nil ? "\(protein!)g protein" : "unknown protein"
             description += "Meal with \(carbsDesc), \(fatDesc), \(proteinDesc)."
+            if let mealName = MealName.clean(mealName) { description += " Name: \(mealName)." }
         case .startOverride:
             if let override = overrideName {
                 description += "Start Override: \(override)."
