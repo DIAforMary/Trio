@@ -131,6 +131,17 @@ enum MealName {
         return limited(text)
     }
 
+    /// Meal name field after "Add to Treatments" in Meal Presets: the
+    /// presets' name ("2× Pizza, Apple") if the field is empty, otherwise
+    /// added after what is there ("Dinner, 2× Pizza"); unchanged if no
+    /// preset was picked or the field already contains that name.
+    static func fieldAfterAddingPresets(current: String, presets: [String]) -> String {
+        guard let names = note(typed: nil, presets: presets) else { return current }
+        guard let existing = clean(current) else { return names }
+        if existing.contains(names) { return existing }
+        return limited("\(existing), \(names)")
+    }
+
     /// Note for a meal sent from LoopFollow: "📡" or "📡 Pizza".
     static func remoteNote(name: String?) -> String {
         guard let name = clean(name) else { return remoteMarker }

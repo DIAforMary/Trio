@@ -1475,3 +1475,51 @@ struct PumpSiteChangeEdgeTests {
     }
 }
 
+
+@Suite("MealName: meal presets fill the meal name field")
+struct MealPresetFieldTests {
+    @Test("Empty field gets the picked presets") func emptyField() {
+        #expect(MealName.fieldAfterAddingPresets(current: "", presets: ["Pizza", "Pizza", "Apple"]) == "2× Pizza, Apple")
+        #expect(MealName.fieldAfterAddingPresets(current: "   ", presets: ["Pizza"]) == "Pizza")
+    }
+
+    @Test("No preset picked: field unchanged") func noPresets() {
+        #expect(MealName.fieldAfterAddingPresets(current: "", presets: []) == "")
+        #expect(MealName.fieldAfterAddingPresets(current: "Dinner", presets: []) == "Dinner")
+        #expect(MealName.fieldAfterAddingPresets(current: "Dinner", presets: ["", "  "]) == "Dinner")
+    }
+
+    @Test("Typed name is kept, presets added after it") func typedName() {
+        #expect(MealName.fieldAfterAddingPresets(current: "Dinner", presets: ["Pizza"]) == "Dinner, Pizza")
+        #expect(MealName.fieldAfterAddingPresets(current: " Dinner ", presets: ["Pizza"]) == "Dinner, Pizza")
+    }
+
+    @Test("Same presets added again: not repeated") func noDuplicate() {
+        let first = MealName.fieldAfterAddingPresets(current: "", presets: ["Pizza"])
+        #expect(MealName.fieldAfterAddingPresets(current: first, presets: ["Pizza"]) == "Pizza")
+    }
+
+    @Test("Second preset round adds the new presets") func secondRound() {
+        let first = MealName.fieldAfterAddingPresets(current: "", presets: ["Pizza"])
+        #expect(MealName.fieldAfterAddingPresets(current: first, presets: ["Tiramisu"]) == "Pizza, Tiramisu")
+    }
+
+    @Test("Result never longer than 50 characters") func limit() {
+        let long = String(repeating: "a", count: 45)
+        let result = MealName.fieldAfterAddingPresets(current: long, presets: ["Spaghetti"])
+        #expect(result.count == MealName.maximumLength)
+        #expect(result.hasSuffix("…"))
+        #expect(result.hasPrefix(long + ", "))
+    }
+
+    @Test("Field value is stored as typed note when saving") func savedNote() {
+        let field = MealName.fieldAfterAddingPresets(current: "", presets: ["Pizza", "Apple"])
+        // At save the preset list is already cleared (sheet closed): the field carries the name.
+        #expect(MealName.note(typed: field, presets: []) == "Pizza, Apple")
+    }
+
+    @Test("Field the user cleared after adding presets: no name") func clearedByUser() {
+        _ = MealName.fieldAfterAddingPresets(current: "", presets: ["Pizza"])
+        #expect(MealName.note(typed: "", presets: []) == nil)
+    }
+}

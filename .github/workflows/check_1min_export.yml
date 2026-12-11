@@ -78,6 +78,7 @@ jobs:
             -only-testing:TrioTests/PumpSiteChangeTests \
             -only-testing:TrioTests/MealNameTests \
             -only-testing:TrioTests/PumpSiteChangeEdgeTests \
+            -only-testing:TrioTests/MealPresetFieldTests \
             2>&1 | tee xcodebuild-test.log
 
       - name: Show errors

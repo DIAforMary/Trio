@@ -826,3 +826,13 @@ Trio already uploads a carb entry's note to Nightscout (`notes` and `foodType`).
 - A remote meal from LoopFollow may carry `meal_name`; Trio stores `📡 <name>` (only `📡` without a name, as upstream).
 - `MealName` is in `PumpSiteChange.swift`.
 - Tests: `MealNameTests`, `PumpSiteChangeEdgeTests`.
+
+### Meal presets fill the meal name field (11 Dec 2026, evening)
+
+Build 80 used the presets only when saving, but the preset sheet clears its list when it closes, so no name arrived. Now "Add to Treatments" in Meal Presets writes the presets into the meal name field (`MealName.fieldAfterAddingPresets`), where they can still be edited:
+- empty field → "2× Pizza, Apple";
+- typed name → "Dinner, Pizza";
+- the same presets again → not repeated;
+- max. 50 characters.
+
+Tests: `MealPresetFieldTests`.
