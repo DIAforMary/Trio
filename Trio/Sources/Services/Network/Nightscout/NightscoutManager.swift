@@ -864,6 +864,9 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                 let therapySnapshot = RemoteTherapySchedule.currentSnapshot()
                 profileStore.trioTherapySchedules = therapySnapshot?.schedules
                 profileStore.trioTherapyFingerprints = therapySnapshot?.fingerprints
+                let autoSuspend = await MainActor.run { InsulinPauseManager.shared.autoSettings }
+                profileStore.trioAutoInsulinSuspend = AutoInsulinPause.profileValues(autoSuspend)
+                profileStore.trioAutoInsulinSuspendSchedule = autoSuspend.thresholdSchedule
 
                 guard let nightscout = nightscoutAPI, isNetworkReachable else {
                     if !isNetworkReachable {
@@ -875,8 +878,12 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                 }
 
                 try await nightscout.uploadProfile(profileStore)
-                if let fingerprint = algorithmSnapshot?.fingerprint { RemoteAlgorithmSettings.didUpload(fingerprint: fingerprint) }
                 try await therapyProfileStorage.markProfilesUploaded(storedProfiles)
+                if let fingerprint = algorithmSnapshot?.fingerprint {
+                    RemoteAlgorithmSettings.didUpload(
+                        fingerprint: RemoteAlgorithmSettings.uploadKey(algorithmFingerprint: fingerprint, autoSuspend: autoSuspend)
+                    )
+                }
 
                 BuildDetails.shared.recordUploadedExpireDate(expireDate: expireDate)
                 BuildDetails.shared.recordUploadedRemoteCommands(remoteCommands)
