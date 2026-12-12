@@ -299,7 +299,7 @@ struct AutoSuspendScheduleView: View {
                     }
                 }
                 .onDelete { offsets in
-                    rows.remove(atOffsets: offsets.filter { $0 > 0 })
+                    rows.remove(atOffsets: IndexSet(offsets.filter { $0 > 0 }))
                 }
                 Button("Add") {
                     if let next = AutoInsulinPause.nextScheduleEntry(after: rows, fallbackMgdl: manager.autoSettings.thresholdMgdl) {
