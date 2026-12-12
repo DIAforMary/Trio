@@ -1671,7 +1671,7 @@ struct AutoSuspendRemoteLimitTests {
 
 @Suite("Automatic insulin suspend: limit by time of day")
 struct AutoSuspendScheduleTests {
-    private typealias E = AutoInsulinPause.ThresholdEntry
+    typealias E = AutoInsulinPause.ThresholdEntry
     private let day = [E(minutes: 0, mgdl: 75), E(minutes: 360, mgdl: 85), E(minutes: 1320, mgdl: 70)]
 
     private var utc: Calendar {
