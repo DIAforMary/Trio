@@ -22,6 +22,10 @@ struct CommandPayload: Decodable, Sendable {
     var scheduledTime: TimeInterval?
     /// Fork (libre-1min-display): on/off for `set_auto_insulin_pause`.
     var enabled: Bool?
+    /// Fork (libre-1min-display): glucose limit (mg/dL) for `set_auto_insulin_pause`.
+    var autoThreshold: Int?
+    /// Fork: limit by time of day for `set_auto_insulin_pause` (empty = remove it).
+    var autoThresholdSchedule: [AutoInsulinPause.ThresholdEntry]?
     /// Fork (libre-1min-display): new basal rates for `set_basal_schedule`.
     var basalSchedule: [RemoteBasalSchedule.Entry]?
     /// Fork (libre-1min-display): fingerprint of the basal rates LoopFollow edited.
@@ -66,6 +70,8 @@ struct CommandPayload: Decodable, Sendable {
         case fat
         case overrideName
         case enabled
+        case autoThreshold = "auto_threshold"
+        case autoThresholdSchedule = "auto_threshold_schedule"
         case basalSchedule = "basal_schedule"
         case basalFingerprint = "basal_fingerprint"
         case algorithmSettings = "algorithm_settings"
@@ -120,7 +126,17 @@ struct CommandPayload: Decodable, Sendable {
         case .cancelInsulinPause:
             description += "Cancel Insulin Suspend command."
         case .setAutoInsulinPause:
-            description += "Automatic Insulin Suspend: \(enabled.map { $0 ? "on" : "off" } ?? "unknown")."
+            var parts: [String] = []
+            if let enabled { parts.append(enabled ? "on" : "off") }
+            if let autoThreshold { parts.append("limit \(autoThreshold) mg/dL") }
+            if let autoThresholdSchedule {
+                parts.append(
+                    autoThresholdSchedule.isEmpty
+                        ? "limit by time of day removed"
+                        : "limit by time of day \(AutoInsulinPause.scheduleText(autoThresholdSchedule))"
+                )
+            }
+            description += "Automatic Insulin Suspend: \(parts.isEmpty ? "unknown" : parts.joined(separator: ", "))."
         case .setBasalSchedule:
             description += "Basal Rates: \(basalSchedule.map { RemoteBasalSchedule.summary($0) } ?? "none")."
         case .setAlgorithmSettings:

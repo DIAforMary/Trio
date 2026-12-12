@@ -135,18 +135,15 @@ import UserNotifications
     func updateAutoSettings(_ settings: AutoInsulinPause.Settings, source: InsulinPause.Source) async {
         let clamped = AutoInsulinPause.clamped(settings)
         guard clamped != autoSettings else { return }
-        let switched = clamped.enabled != autoSettings.enabled
+        let old = autoSettings
         autoSettings = clamped
         AutoInsulinPause.saveSettings(clamped)
         debug(.apsManager, "Automatic insulin suspend settings changed (\(source.rawValue)): \(clamped)")
-        if switched {
-            await uploadNote(
-                "Automatic insulin suspend turned \(clamped.enabled ? "ON" : "OFF") (\(source.label))"
-                    + (clamped.enabled
-                        ? ": ≤ \(clamped.thresholdMgdl) mg/dL\(AutoInsulinPause.iobRuleText(clamped)), until ≥ \(AutoInsulinPause.resumeMgdl(clamped)) mg/dL"
-                        : "")
-            )
+        if let note = AutoInsulinPause.settingsNote(old: old, new: clamped, sourceLabel: source.label) {
+            await uploadNote(note)
         }
+        // LoopFollow shows on/off and the limit from Trio's Nightscout profile.
+        await RemoteAlgorithmSettings.uploadIfChanged()
     }
 
     private func handleMinuteReading(_ reading: AutoInsulinPause.Reading) async {
@@ -157,7 +154,7 @@ import UserNotifications
         AutoInsulinPause.saveLastReading(reading)
 
         // Re-arm once glucose is at or above the threshold.
-        let armed = AutoInsulinPause.armed(current: autoArmed, readingMgdl: reading.mgdl, settings: autoSettings)
+        let armed = AutoInsulinPause.armed(current: autoArmed, readingMgdl: reading.mgdl, settings: autoSettings.at(reading.date))
         if armed != autoArmed { setArmed(armed) }
 
         // Every minute (not only with Trio's 5-minute heartbeat): has the pump
@@ -191,8 +188,10 @@ import UserNotifications
     /// insulin again at once.
     private func decideAutomatic(latest reading: AutoInsulinPause.Reading) async {
         guard autoSettings.enabled else { return }
+        // Limit that applies at the reading's time (fixed, or by time of day).
+        let effective = autoSettings.at(reading.date)
         guard !isBusy else {
-            if reading.mgdl <= autoSettings.thresholdMgdl {
+            if reading.mgdl <= effective.thresholdMgdl {
                 lastDecision = "\(InsulinPause.timeText(reading.date)) · \(reading.mgdl) mg/dL · " + String(localized: "pump busy, next reading decides")
             }
             return
@@ -200,7 +199,7 @@ import UserNotifications
         let now = Date()
         let (iob, iobDate) = currentIOB()
         let context = AutoInsulinPause.Context(
-            settings: autoSettings,
+            settings: effective,
             latest: reading,
             previous: previousReading,
             iob: iob,
@@ -222,7 +221,7 @@ import UserNotifications
                     id: NotificationID.autoStarted,
                     title: String(localized: "Automatic insulin suspend"),
                     body: String(
-                        localized: "\(reason). No insulin until glucose is back at ≥ \(AutoInsulinPause.resumeMgdl(autoSettings)) mg/dL. Treat the low as usual."
+                        localized: "\(reason). No insulin until glucose is back at ≥ \(AutoInsulinPause.resumeMgdl(effective)) mg/dL. Treat the low as usual."
                     ),
                     at: nil
                 )
@@ -232,10 +231,10 @@ import UserNotifications
                     + String(localized: "could not start: \(error.localizedDescription)")
             }
         case let .skip(why):
-            if reading.mgdl <= autoSettings.thresholdMgdl {
+            if reading.mgdl <= effective.thresholdMgdl {
                 debug(.apsManager, "Automatic insulin suspend not started: \(why)")
                 lastDecision = "\(InsulinPause.timeText(reading.date)) · \(reading.mgdl) mg/dL · "
-                    + String(localized: "not started: \(AutoInsulinPause.text(why, settings: autoSettings))")
+                    + String(localized: "not started: \(AutoInsulinPause.text(why, settings: effective))")
             }
         }
     }
@@ -375,14 +374,16 @@ import UserNotifications
         try await suspendPump(pump)
 
         var newState = InsulinPause.State(startDate: now, endDate: nil, source: .automatic, reason: reason)
-        newState.resumeAtMgdl = AutoInsulinPause.resumeMgdl(autoSettings)
+        // The limit at the start applies until the end, also across a schedule change.
+        let effective = autoSettings.at(readingDate)
+        newState.resumeAtMgdl = AutoInsulinPause.resumeMgdl(effective)
         newState.lastReadingDate = max(readingDate, now)
         newState.lastReadingMgdl = mgdl
         setState(newState)
         scheduleNoReadingsNotifications(for: newState)
         debug(.apsManager, "Automatic insulin suspend started: \(reason)")
         await uploadMarker(
-            "\(AutoInsulinPause.startNotePrefix): \(reason) – until glucose ≥ \(AutoInsulinPause.resumeMgdl(autoSettings)) mg/dL"
+            "\(AutoInsulinPause.startNotePrefix): \(reason) – until glucose ≥ \(AutoInsulinPause.resumeMgdl(effective)) mg/dL"
         )
     }
 
