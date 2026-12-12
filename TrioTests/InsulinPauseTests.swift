@@ -259,7 +259,7 @@ import Testing
         settings.thresholdMgdl = 150
         settings.minimumIOB = -1
         var clamped = AutoInsulinPause.clamped(settings)
-        #expect(clamped.thresholdMgdl == 100)
+        #expect(clamped.thresholdMgdl == 140)
         #expect(clamped.minimumIOB == 0)
         settings.minimumIOB = 5
         clamped = AutoInsulinPause.clamped(settings)
@@ -1559,18 +1559,18 @@ struct AutoSuspendRemoteLimitTests {
         #expect(AutoInsulinPause.remoteChange(settings(), enabled: nil, thresholdMgdl: nil) == .failure(.nothingToChange))
     }
 
-    @Test("Limits at the range edges are accepted", arguments: [60, 61, 80, 99, 100])
+    @Test("Limits at the range edges are accepted", arguments: [60, 61, 80, 100, 101, 120, 139, 140])
     func edgesAccepted(value: Int) throws {
         #expect(try AutoInsulinPause.remoteChange(settings(), enabled: nil, thresholdMgdl: value).get().thresholdMgdl == value)
     }
 
-    @Test("Limits outside 60–100 mg/dL are refused, not clamped", arguments: [0, 59, 101, 180, -5])
+    @Test("Limits outside 60–140 mg/dL are refused, not clamped", arguments: [0, 59, 141, 180, -5])
     func outsideRefused(value: Int) {
         #expect(AutoInsulinPause.remoteChange(settings(), enabled: true, thresholdMgdl: value) == .failure(.thresholdOutOfRange(value)))
     }
 
     @Test("A refused limit does not switch it on either") func refusedKeepsAll() {
-        let result = AutoInsulinPause.remoteChange(settings(enabled: false), enabled: true, thresholdMgdl: 120)
+        let result = AutoInsulinPause.remoteChange(settings(enabled: false), enabled: true, thresholdMgdl: 150)
         guard case .failure = result else {
             Issue.record("expected failure")
             return
@@ -1578,13 +1578,13 @@ struct AutoSuspendRemoteLimitTests {
     }
 
     @Test("Error texts name the range and the value") func errorTexts() {
-        #expect(AutoInsulinPause.RemoteChangeError.thresholdOutOfRange(120).message.contains("120 mg/dL"))
-        #expect(AutoInsulinPause.RemoteChangeError.thresholdOutOfRange(120).message.contains("60–100"))
+        #expect(AutoInsulinPause.RemoteChangeError.thresholdOutOfRange(150).message.contains("150 mg/dL"))
+        #expect(AutoInsulinPause.RemoteChangeError.thresholdOutOfRange(150).message.contains("60–140"))
         #expect(!AutoInsulinPause.RemoteChangeError.nothingToChange.message.isEmpty)
     }
 
-    @Test("Range stays 60–100 mg/dL (same as LoopFollow)") func range() {
-        #expect(AutoInsulinPause.Settings.thresholdRange == 60 ... 100)
+    @Test("Range is 60–140 mg/dL (same as LoopFollow)") func range() {
+        #expect(AutoInsulinPause.Settings.thresholdRange == 60 ... 140)
     }
 
     @Test("The new limit is used to start and to end the suspend") func limitUsedForDecisions() throws {
@@ -1749,7 +1749,8 @@ struct AutoSuspendScheduleTests {
 
     @Test("Valid schedules", arguments: [
         [E(minutes: 0, mgdl: 80)],
-        [E(minutes: 0, mgdl: 60), E(minutes: 30, mgdl: 100)],
+        [E(minutes: 0, mgdl: 60), E(minutes: 30, mgdl: 140)],
+        [E(minutes: 0, mgdl: 101), E(minutes: 360, mgdl: 120)],
         [E(minutes: 0, mgdl: 75), E(minutes: 360, mgdl: 85), E(minutes: 1410, mgdl: 70)],
     ])
     func valid(schedule: [E]) {
@@ -1769,8 +1770,8 @@ struct AutoSuspendScheduleTests {
         ([E(minutes: 0, mgdl: 80), E(minutes: 1440, mgdl: 80)], "full or half hours"),
         ([E(minutes: 0, mgdl: 80), E(minutes: 360, mgdl: 80), E(minutes: 360, mgdl: 85)], "in order"),
         ([E(minutes: 0, mgdl: 80), E(minutes: 360, mgdl: 80), E(minutes: 300, mgdl: 85)], "in order"),
-        ([E(minutes: 0, mgdl: 59)], "outside 60–100"),
-        ([E(minutes: 0, mgdl: 80), E(minutes: 60, mgdl: 101)], "at 01:00 is outside"),
+        ([E(minutes: 0, mgdl: 59)], "outside 60–140"),
+        ([E(minutes: 0, mgdl: 80), E(minutes: 60, mgdl: 141)], "at 01:00 is outside"),
     ])
     func invalid(schedule: [E], expected: String) {
         let problem = AutoInsulinPause.scheduleProblem(schedule)
@@ -1783,12 +1784,12 @@ struct AutoSuspendScheduleTests {
         let removed = try AutoInsulinPause.remoteChange(set, enabled: nil, thresholdMgdl: nil, schedule: []).get()
         #expect(removed.thresholdSchedule == nil)
         #expect(removed.thresholdMgdl == 80)
-        let bad = AutoInsulinPause.remoteChange(set, enabled: true, thresholdMgdl: 70, schedule: [E(minutes: 0, mgdl: 120)])
+        let bad = AutoInsulinPause.remoteChange(set, enabled: true, thresholdMgdl: 70, schedule: [E(minutes: 0, mgdl: 150)])
         guard case let .failure(.invalidSchedule(problem)) = bad else {
             Issue.record("expected invalidSchedule")
             return
         }
-        #expect(problem.contains("120"))
+        #expect(problem.contains("150"))
         #expect(AutoInsulinPause.RemoteChangeError.invalidSchedule(problem).message.hasPrefix("Command rejected:"))
     }
 
@@ -1845,8 +1846,9 @@ struct AutoSuspendScheduleTests {
 
     @Test("Clamping keeps a valid schedule, fixes limits, drops a broken one") func clamped() {
         #expect(AutoInsulinPause.clamped(settings(day)).thresholdSchedule == day)
-        let high = AutoInsulinPause.clamped(settings([E(minutes: 0, mgdl: 140)]))
-        #expect(high.thresholdSchedule == [E(minutes: 0, mgdl: 100)])
+        let high = AutoInsulinPause.clamped(settings([E(minutes: 0, mgdl: 160)]))
+        #expect(high.thresholdSchedule == [E(minutes: 0, mgdl: 140)])
+        #expect(AutoInsulinPause.clamped(settings([E(minutes: 0, mgdl: 120)])).thresholdSchedule == [E(minutes: 0, mgdl: 120)])
         #expect(AutoInsulinPause.clamped(settings([E(minutes: 30, mgdl: 80)])).thresholdSchedule == nil)
         #expect(AutoInsulinPause.clamped(settings([])).thresholdSchedule == nil)
     }
@@ -1875,6 +1877,49 @@ struct AutoSuspendScheduleTests {
         let q = try JSONDecoder().decode(CommandPayload.self, from: Data(empty.utf8))
         #expect(q.autoThresholdSchedule == [])
         #expect(q.humanReadableDescription().contains("limit by time of day removed"))
+    }
+}
+
+@Suite("Automatic insulin suspend: limit range 60–140 mg/dL")
+struct AutoSuspendRange140Tests {
+    @Test("Limits above 100 now start the suspend at that level") func highLimitStarts() {
+        var settings = AutoInsulinPause.Settings()
+        settings.enabled = true
+        settings.thresholdMgdl = 130
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func decide(_ mgdl: Int) -> AutoInsulinPause.Decision {
+            AutoInsulinPause.decide(AutoInsulinPause.Context(
+                settings: settings,
+                latest: .init(id: "b", date: now.addingTimeInterval(-10), mgdl: mgdl),
+                previous: .init(id: "a", date: now.addingTimeInterval(-70), mgdl: mgdl),
+                iob: 1, iobDate: now, now: now,
+                pauseRunning: false, pumpSuspended: false, armed: true
+            ))
+        }
+        guard case .start = decide(125) else {
+            Issue.record("125 must start with limit 130")
+            return
+        }
+        #expect(decide(131) == .skip(.notLow))
+        #expect(AutoInsulinPause.resumeMgdl(settings) == 130)
+    }
+
+    @Test("Remote: 140 accepted, 141 refused; 120 by time of day accepted") func remote() throws {
+        let base = AutoInsulinPause.Settings()
+        #expect(try AutoInsulinPause.remoteChange(base, enabled: nil, thresholdMgdl: 140).get().thresholdMgdl == 140)
+        #expect(AutoInsulinPause.remoteChange(base, enabled: nil, thresholdMgdl: 141) == .failure(.thresholdOutOfRange(141)))
+        let schedule = [AutoInsulinPause.ThresholdEntry(minutes: 0, mgdl: 80), AutoInsulinPause.ThresholdEntry(minutes: 1320, mgdl: 120)]
+        #expect(try AutoInsulinPause.remoteChange(base, enabled: nil, thresholdMgdl: nil, schedule: schedule).get().thresholdSchedule == schedule)
+    }
+
+    @Test("Stored limits up to 140 are kept when loading") func storedKept() {
+        var settings = AutoInsulinPause.Settings()
+        settings.thresholdMgdl = 135
+        #expect(AutoInsulinPause.clamped(settings).thresholdMgdl == 135)
+    }
+
+    @Test("Trio's stepper (steps of 5 from 60) reaches 140 exactly") func stepperReaches() {
+        #expect((AutoInsulinPause.Settings.thresholdRange.upperBound - AutoInsulinPause.Settings.thresholdRange.lowerBound) % 5 == 0)
     }
 }
 

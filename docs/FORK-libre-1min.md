@@ -839,7 +839,7 @@ Tests: `MealPresetFieldTests`.
 
 ## Automatic insulin suspend: limit from LoopFollow and limit by time of day (12 Dec 2026)
 
-- Settings → Algorithm → Insulin Suspend → "Limit by time of day": rows in half-hour steps, each 60–100 mg/dL, like basal rates (`AutoInsulinPause.Settings.thresholdSchedule`).
+- Settings → Algorithm → Insulin Suspend → "Limit by time of day": rows in half-hour steps, each 60–140 mg/dL (until 12 Dec morning 60–100), like basal rates (`AutoInsulinPause.Settings.thresholdSchedule`).
   - Each reading is judged with the limit of its time (`Settings.at(date)`).
   - A running suspend keeps the limit it started with (`resumeAtMgdl`).
   - "Use one limit all day" removes the schedule.
