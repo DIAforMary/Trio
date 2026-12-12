@@ -203,7 +203,7 @@ enum AutoInsulinPause {
         var thresholdSchedule: [ThresholdEntry]? = nil
 
         static let currentRevision = 2
-        static let thresholdRange = 60 ... 100
+        static let thresholdRange = 60 ... 140
         static let minimumIOBRange: ClosedRange<Decimal> = 0 ... 3
         static let scheduleStepMinutes = 30
         static let maximumScheduleEntries = 48
@@ -237,7 +237,7 @@ enum AutoInsulinPause {
     }
 
     /// Why a limit schedule is not valid, or nil: 1–48 rows, the first at
-    /// 00:00, half-hour steps, in time order, each limit 60–100 mg/dL.
+    /// 00:00, half-hour steps, in time order, each limit 60–140 mg/dL.
     static func scheduleProblem(_ schedule: [ThresholdEntry]) -> String? {
         let range = Settings.thresholdRange
         guard !schedule.isEmpty, schedule.count <= Settings.maximumScheduleEntries else {
