@@ -1923,3 +1923,153 @@ struct AutoSuspendRange140Tests {
     }
 }
 
+
+@Suite("Automatic insulin suspend: limit schedule editor (save path)")
+struct AutoSuspendScheduleEditorTests {
+    typealias E = AutoInsulinPause.ThresholdEntry
+    typealias Editor = AutoInsulinPause.ScheduleEditor
+
+    private func settings(_ schedule: [E]? = nil, threshold: Int = 80) -> AutoInsulinPause.Settings {
+        var s = AutoInsulinPause.Settings()
+        s.enabled = true
+        s.thresholdMgdl = threshold
+        s.thresholdSchedule = schedule
+        return s
+    }
+
+    @Test("Starts with one 00:00 row at the fixed limit when no schedule is saved") func startFixed() {
+        #expect(Editor(settings: settings(threshold: 95)).rows == [E(minutes: 0, mgdl: 95)])
+        #expect(Editor(settings: settings([], threshold: 70)).rows == [E(minutes: 0, mgdl: 70)])
+    }
+
+    @Test("Starts with the saved schedule") func startSaved() {
+        let day = [E(minutes: 0, mgdl: 75), E(minutes: 360, mgdl: 110)]
+        #expect(Editor(settings: settings(day)).rows == day)
+    }
+
+    @Test("The full user flow saves: add rows, set times and limits, save") func fullFlowSaves() throws {
+        var editor = Editor(settings: settings(threshold: 80))
+        editor.add() // 01:00
+        editor.setMinutes(360, at: 1) // 06:00
+        editor.setLimit(110, at: 1)
+        editor.add() // 07:00
+        editor.setMinutes(1320, at: 2) // 22:00
+        editor.setLimit(70, at: 2)
+        editor.setLimit(75, at: 0)
+        let saved = try editor.applied(to: settings(threshold: 80)).get()
+        #expect(saved.thresholdSchedule == [E(minutes: 0, mgdl: 75), E(minutes: 360, mgdl: 110), E(minutes: 1320, mgdl: 70)])
+        #expect(saved.thresholdMgdl == 80)
+        #expect(saved.enabled)
+    }
+
+    @Test("Saved settings survive clamping, storing and loading unchanged") func savedSurvivesStore() throws {
+        var editor = Editor(settings: settings())
+        editor.add()
+        editor.setMinutes(480, at: 1)
+        editor.setLimit(120, at: 1)
+        let saved = try editor.applied(to: settings()).get()
+        #expect(AutoInsulinPause.clamped(saved) == saved)
+        let defaults = try #require(UserDefaults(suiteName: "ScheduleEditor-\(UUID().uuidString)"))
+        AutoInsulinPause.saveSettings(saved, to: defaults)
+        #expect(AutoInsulinPause.loadSettings(from: defaults).thresholdSchedule == saved.thresholdSchedule)
+    }
+
+    @Test("Rows set out of order are saved sorted") func outOfOrder() throws {
+        var editor = Editor(settings: settings())
+        editor.add()
+        editor.add()
+        editor.setMinutes(1200, at: 1)
+        editor.setMinutes(600, at: 2)
+        #expect(try editor.validated().get().map(\.minutes) == [0, 600, 1200])
+    }
+
+    @Test("Two rows at the same time cannot be saved and say why") func duplicate() {
+        var editor = Editor(settings: settings())
+        editor.add()
+        editor.add()
+        editor.setMinutes(600, at: 1)
+        editor.setMinutes(600, at: 2)
+        guard case let .failure(error) = editor.validated() else {
+            Issue.record("expected failure")
+            return
+        }
+        #expect(error.message.contains("10:00"))
+    }
+
+    @Test("The first row stays at 00:00 and cannot be deleted") func firstRowFixed() {
+        var editor = Editor(settings: settings())
+        editor.setMinutes(120, at: 0)
+        #expect(editor.minutes(at: 0) == 0)
+        editor.delete(at: IndexSet(integer: 0))
+        #expect(editor.rows.count == 1)
+    }
+
+    @Test("Deleting several rows keeps the others") func deleteSeveral() {
+        var editor = Editor(rows: [E(minutes: 0, mgdl: 75), E(minutes: 60, mgdl: 80), E(minutes: 120, mgdl: 85), E(minutes: 180, mgdl: 90)])
+        editor.delete(at: IndexSet([0, 1, 3]))
+        #expect(editor.rows == [E(minutes: 0, mgdl: 75), E(minutes: 120, mgdl: 85)])
+        editor.delete(at: IndexSet(integer: 9)) // out of range: ignored
+        #expect(editor.rows.count == 2)
+    }
+
+    @Test("Times snap to half hours and stay within the day") func timeSnapping() {
+        var editor = Editor(rows: [E(minutes: 0, mgdl: 75), E(minutes: 60, mgdl: 80)])
+        editor.setMinutes(75, at: 1)
+        #expect(editor.minutes(at: 1) == 60)
+        editor.setMinutes(5000, at: 1)
+        #expect(editor.minutes(at: 1) == 1410)
+        editor.setMinutes(-30, at: 1)
+        #expect(editor.minutes(at: 1) == 0)
+    }
+
+    @Test("Limits stay within 60–140 mg/dL", arguments: [(30, 60), (60, 60), (100, 100), (140, 140), (200, 140)])
+    func limitClamp(input: Int, expected: Int) {
+        var editor = Editor(settings: settings())
+        editor.setLimit(input, at: 0)
+        #expect(editor.limit(at: 0) == expected)
+    }
+
+    @Test("Out-of-range index reads safely and writes nothing") func safeIndex() {
+        var editor = Editor(settings: settings())
+        #expect(editor.minutes(at: 5) == 0)
+        #expect(editor.limit(at: 5) == 80)
+        editor.setLimit(100, at: 5)
+        editor.setMinutes(600, at: 5)
+        #expect(editor.rows == [E(minutes: 0, mgdl: 80)])
+    }
+
+    @Test("Add uses the last row's limit; Add stops when the day is full") func addRows() {
+        var editor = Editor(rows: [E(minutes: 0, mgdl: 95)])
+        editor.add()
+        #expect(editor.rows.last == E(minutes: 60, mgdl: 95))
+        var full = Editor(rows: (0 ..< 48).map { E(minutes: $0 * 30, mgdl: 80) })
+        #expect(!full.canAdd)
+        full.add()
+        #expect(full.rows.count == 48)
+    }
+
+    @Test("Changes are detected against the stored schedule") func changes() {
+        let day = [E(minutes: 0, mgdl: 75), E(minutes: 360, mgdl: 110)]
+        var editor = Editor(settings: settings(day))
+        #expect(!editor.hasChanges(from: settings(day)))
+        editor.setLimit(115, at: 1)
+        #expect(editor.hasChanges(from: settings(day)))
+        #expect(Editor(settings: settings()).hasChanges(from: settings()))
+    }
+
+    @Test("Saving through the manager path: the saved settings differ, so they are stored") func managerGuard() throws {
+        // updateAutoSettings stores only when clamped(new) != current.
+        let current = settings()
+        var editor = Editor(settings: current)
+        editor.add()
+        let new = try editor.applied(to: current).get()
+        #expect(AutoInsulinPause.clamped(new) != current)
+        #expect(AutoInsulinPause.clamped(new).thresholdSchedule == new.thresholdSchedule)
+    }
+
+    @Test("A one-row schedule (00:00 only) is a valid saved schedule") func oneRow() throws {
+        let saved = try Editor(settings: settings(threshold: 90)).applied(to: settings(threshold: 90)).get()
+        #expect(saved.thresholdSchedule == [E(minutes: 0, mgdl: 90)])
+        #expect(saved.hasSchedule)
+    }
+}

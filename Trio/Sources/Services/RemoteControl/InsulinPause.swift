@@ -272,6 +272,79 @@ enum AutoInsulinPause {
         return nil
     }
 
+    /// Editing state of the limit schedule screen (pure, so it can be tested;
+    /// the screen only binds to it).
+    struct ScheduleEditor: Equatable {
+        private(set) var rows: [ThresholdEntry]
+
+        /// Starts from the saved schedule, or one row with the fixed limit.
+        init(settings: Settings) {
+            rows = (settings.thresholdSchedule?.isEmpty == false ? settings.thresholdSchedule : nil)
+                ?? [ThresholdEntry(minutes: 0, mgdl: settings.thresholdMgdl)]
+        }
+
+        init(rows: [ThresholdEntry]) {
+            self.rows = rows.isEmpty ? [ThresholdEntry(minutes: 0, mgdl: 80)] : rows
+        }
+
+        var canAdd: Bool { AutoInsulinPause.nextScheduleEntry(after: rows, fallbackMgdl: 80) != nil }
+
+        mutating func add() {
+            if let next = AutoInsulinPause.nextScheduleEntry(after: rows, fallbackMgdl: rows.last?.mgdl ?? 80) {
+                rows.append(next)
+            }
+        }
+
+        /// Deletes rows; the first row (00:00) always stays.
+        mutating func delete(at offsets: IndexSet) {
+            for index in offsets.filter({ $0 > 0 && $0 < rows.count }).sorted(by: >) {
+                rows.remove(at: index)
+            }
+        }
+
+        func minutes(at index: Int) -> Int { rows.indices.contains(index) ? rows[index].minutes : 0 }
+        func limit(at index: Int) -> Int { rows.indices.contains(index) ? rows[index].mgdl : 80 }
+
+        /// Start time of a row (half-hour steps); the first row stays 00:00.
+        mutating func setMinutes(_ minutes: Int, at index: Int) {
+            guard index > 0, rows.indices.contains(index) else { return }
+            let step = Settings.scheduleStepMinutes
+            rows[index].minutes = min(max(minutes / step * step, 0), 24 * 60 - step)
+        }
+
+        /// Limit of a row, kept within 60–140 mg/dL.
+        mutating func setLimit(_ mgdl: Int, at index: Int) {
+            guard rows.indices.contains(index) else { return }
+            rows[index].mgdl = min(max(mgdl, Settings.thresholdRange.lowerBound), Settings.thresholdRange.upperBound)
+        }
+
+        /// The schedule to save (sorted by time) or why it cannot be saved.
+        func validated() -> Result<[ThresholdEntry], ScheduleError> {
+            let sorted = AutoInsulinPause.normalizedSchedule(rows)
+            if let problem = AutoInsulinPause.scheduleProblem(sorted) { return .failure(ScheduleError(message: problem)) }
+            return .success(sorted)
+        }
+
+        /// `settings` with this schedule, or why it cannot be saved.
+        func applied(to settings: Settings) -> Result<Settings, ScheduleError> {
+            validated().map { schedule in
+                var s = settings
+                s.thresholdSchedule = schedule
+                return s
+            }
+        }
+
+        /// Whether saving would change the stored schedule.
+        func hasChanges(from settings: Settings) -> Bool {
+            guard case let .success(schedule) = validated() else { return true }
+            return schedule != (settings.thresholdSchedule ?? [])
+        }
+    }
+
+    struct ScheduleError: Error, Equatable {
+        let message: String
+    }
+
     /// Rows sorted by start time (as an editor saves them).
     static func normalizedSchedule(_ schedule: [ThresholdEntry]) -> [ThresholdEntry] {
         schedule.sorted { $0.minutes < $1.minutes }
