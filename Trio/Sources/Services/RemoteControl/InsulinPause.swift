@@ -198,12 +198,93 @@ enum AutoInsulinPause {
         /// Settings saved before 2 Dec 2026 have none; they had IOB ≥ 1 U as
         /// default and are moved once to the new default 0 U.
         var revision: Int? = Settings.currentRevision
+        /// Fork: limit by time of day (like basal rates). nil or empty =
+        /// `thresholdMgdl` all day.
+        var thresholdSchedule: [ThresholdEntry]? = nil
 
         static let currentRevision = 2
         static let thresholdRange = 60 ... 100
         static let minimumIOBRange: ClosedRange<Decimal> = 0 ... 3
+        static let scheduleStepMinutes = 30
+        static let maximumScheduleEntries = 48
 
         var usesIOB: Bool { minimumIOB > 0 }
+        var hasSchedule: Bool { !(thresholdSchedule ?? []).isEmpty }
+
+        /// The settings with `thresholdMgdl` set to the limit that applies at
+        /// `date` (the schedule entry with the latest start at or before it).
+        func at(_ date: Date, calendar: Calendar = .current) -> Settings {
+            guard let schedule = thresholdSchedule, !schedule.isEmpty else { return self }
+            let parts = calendar.dateComponents([.hour, .minute], from: date)
+            let minutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+            var s = self
+            s.thresholdMgdl = AutoInsulinPause.scheduledThreshold(schedule, minutes: minutes) ?? thresholdMgdl
+            return s
+        }
+    }
+
+    /// One row of the limit schedule: from `minutes` after midnight, `mgdl`.
+    struct ThresholdEntry: Codable, Equatable, Sendable {
+        var minutes: Int
+        var mgdl: Int
+    }
+
+    /// Limit of the entry with the latest start at or before `minutes`
+    /// (0 … 1439); nil for an empty schedule.
+    static func scheduledThreshold(_ schedule: [ThresholdEntry], minutes: Int) -> Int? {
+        let sorted = schedule.sorted { $0.minutes < $1.minutes }
+        return sorted.last(where: { $0.minutes <= minutes })?.mgdl ?? sorted.last?.mgdl
+    }
+
+    /// Why a limit schedule is not valid, or nil: 1–48 rows, the first at
+    /// 00:00, half-hour steps, in time order, each limit 60–100 mg/dL.
+    static func scheduleProblem(_ schedule: [ThresholdEntry]) -> String? {
+        let range = Settings.thresholdRange
+        guard !schedule.isEmpty, schedule.count <= Settings.maximumScheduleEntries else {
+            return "The schedule needs 1 to \(Settings.maximumScheduleEntries) rows."
+        }
+        guard schedule[0].minutes == 0 else { return "The first row must start at 00:00." }
+        for (index, entry) in schedule.enumerated() {
+            guard entry.minutes >= 0, entry.minutes < 24 * 60, entry.minutes % Settings.scheduleStepMinutes == 0 else {
+                return "Start times must be full or half hours (\(timeText(entry.minutes)))."
+            }
+            if index > 0, entry.minutes <= schedule[index - 1].minutes {
+                return "Start times must be in order without duplicates (\(timeText(entry.minutes)))."
+            }
+            guard range.contains(entry.mgdl) else {
+                return "Limit \(entry.mgdl) mg/dL at \(timeText(entry.minutes)) is outside \(range.lowerBound)–\(range.upperBound) mg/dL."
+            }
+        }
+        return nil
+    }
+
+    /// Row added by "Add" in a schedule editor: one hour after the last row
+    /// (half an hour if that is past 23:30), keeping its limit; nil when the
+    /// day is full.
+    static func nextScheduleEntry(after schedule: [ThresholdEntry], fallbackMgdl: Int) -> ThresholdEntry? {
+        guard schedule.count < Settings.maximumScheduleEntries else { return nil }
+        guard let last = schedule.max(by: { $0.minutes < $1.minutes }) else {
+            return ThresholdEntry(minutes: 0, mgdl: fallbackMgdl)
+        }
+        for step in [60, Settings.scheduleStepMinutes] where last.minutes + step < 24 * 60 {
+            return ThresholdEntry(minutes: last.minutes + step, mgdl: last.mgdl)
+        }
+        return nil
+    }
+
+    /// Rows sorted by start time (as an editor saves them).
+    static func normalizedSchedule(_ schedule: [ThresholdEntry]) -> [ThresholdEntry] {
+        schedule.sorted { $0.minutes < $1.minutes }
+    }
+
+    /// "06:30"
+    static func timeText(_ minutes: Int) -> String {
+        String(format: "%02d:%02d", minutes / 60, minutes % 60)
+    }
+
+    /// "00:00 75 · 06:00 85 mg/dL"
+    static func scheduleText(_ schedule: [ThresholdEntry]) -> String {
+        schedule.map { "\(timeText($0.minutes)) \($0.mgdl)" }.joined(separator: " · ") + " mg/dL"
     }
 
     /// " with IOB ≥ 1.0 U", or "" when there is no IOB condition.
@@ -371,10 +452,117 @@ enum AutoInsulinPause {
         return String(format: "%.1f", value)
     }
 
+    // MARK: Remote limit (fork, `set_auto_insulin_pause` with `auto_threshold`)
+
+    enum RemoteChangeError: Error, Equatable {
+        case nothingToChange
+        case thresholdOutOfRange(Int)
+        case invalidSchedule(String)
+
+        var message: String {
+            switch self {
+            case .nothingToChange:
+                return "Command rejected: neither on/off nor a glucose limit was sent."
+            case let .thresholdOutOfRange(value):
+                return "Command rejected: limit \(value) mg/dL is outside \(Settings.thresholdRange.lowerBound)–\(Settings.thresholdRange.upperBound) mg/dL."
+            case let .invalidSchedule(problem):
+                return "Command rejected: \(problem)"
+            }
+        }
+    }
+
+    /// Settings after a command from LoopFollow: `enabled`, the fixed glucose
+    /// limit (mg/dL) and/or the limit by time of day (empty = remove it, the
+    /// fixed limit applies all day). Anything outside Trio's rules is refused,
+    /// never clamped; then nothing changes.
+    static func remoteChange(
+        _ current: Settings,
+        enabled: Bool?,
+        thresholdMgdl: Int?,
+        schedule: [ThresholdEntry]? = nil
+    ) -> Result<Settings, RemoteChangeError> {
+        guard enabled != nil || thresholdMgdl != nil || schedule != nil else { return .failure(.nothingToChange) }
+        var settings = current
+        if let thresholdMgdl {
+            guard Settings.thresholdRange.contains(thresholdMgdl) else {
+                return .failure(.thresholdOutOfRange(thresholdMgdl))
+            }
+            settings.thresholdMgdl = thresholdMgdl
+        }
+        if let schedule {
+            if schedule.isEmpty {
+                settings.thresholdSchedule = nil
+            } else if let problem = scheduleProblem(schedule) {
+                return .failure(.invalidSchedule(problem))
+            } else {
+                settings.thresholdSchedule = schedule
+            }
+        }
+        if let enabled { settings.enabled = enabled }
+        return .success(settings)
+    }
+
+    /// "≤ 75 mg/dL with IOB ≥ 1.0 U, until ≥ 75 mg/dL"; with a schedule the
+    /// limit is the one at `now`, followed by " (by time of day)".
+    static func ruleText(_ settings: Settings, now: Date = Date()) -> String {
+        let current = settings.at(now)
+        return "≤ \(current.thresholdMgdl) mg/dL\(iobRuleText(current)), until ≥ \(resumeMgdl(current)) mg/dL"
+            + (settings.hasSchedule ? " (by time of day)" : "")
+    }
+
+    /// What changed in the limits, or nil: "limit 80 → 75 mg/dL",
+    /// "limit by time of day: 00:00 75 · 06:00 85 mg/dL", "limit by time of
+    /// day removed, 80 mg/dL all day".
+    static func limitChangeText(old: Settings, new: Settings) -> String? {
+        let oldSchedule = old.thresholdSchedule ?? []
+        let newSchedule = new.thresholdSchedule ?? []
+        if oldSchedule != newSchedule {
+            return newSchedule.isEmpty
+                ? "limit by time of day removed, \(new.thresholdMgdl) mg/dL all day"
+                : "limit by time of day: \(scheduleText(newSchedule))"
+        }
+        if old.thresholdMgdl != new.thresholdMgdl, newSchedule.isEmpty {
+            return "limit \(old.thresholdMgdl) → \(new.thresholdMgdl) mg/dL"
+        }
+        return nil
+    }
+
+    /// Confirmation sent back to LoopFollow after a remote change.
+    static func remoteConfirmation(old: Settings, new: Settings, now: Date = Date()) -> String {
+        var text = new.enabled
+            ? "Automatic insulin suspend ON (\(ruleText(new, now: now)))"
+            : "Automatic insulin suspend OFF"
+        if let change = limitChangeText(old: old, new: new) { text += " · \(change)" }
+        return text
+    }
+
+    /// Nightscout note for a settings change, or nil when nothing worth a
+    /// note changed (switch on/off, or the limits).
+    static func settingsNote(old: Settings, new: Settings, sourceLabel: String, now: Date = Date()) -> String? {
+        if old.enabled != new.enabled {
+            return "Automatic insulin suspend turned \(new.enabled ? "ON" : "OFF") (\(sourceLabel))"
+                + (new.enabled ? ": \(ruleText(new, now: now))" : "")
+        }
+        if let change = limitChangeText(old: old, new: new) {
+            return "Automatic insulin suspend \(change) (\(sourceLabel))"
+        }
+        return nil
+    }
+
+    /// On/off and limit uploaded with Trio's Nightscout profile for LoopFollow.
+    static func profileValues(_ settings: Settings) -> [String: Int] {
+        ["enabled": settings.enabled ? 1 : 0, "thresholdMgdl": settings.thresholdMgdl]
+    }
+
     static func clamped(_ settings: Settings) -> Settings {
         var s = settings
         s.thresholdMgdl = min(max(s.thresholdMgdl, Settings.thresholdRange.lowerBound), Settings.thresholdRange.upperBound)
         s.minimumIOB = min(max(s.minimumIOB, Settings.minimumIOBRange.lowerBound), Settings.minimumIOBRange.upperBound)
+        if let schedule = s.thresholdSchedule {
+            let range = Settings.thresholdRange
+            let fixed = schedule.map { ThresholdEntry(minutes: $0.minutes, mgdl: min(max($0.mgdl, range.lowerBound), range.upperBound)) }
+            s.thresholdSchedule = fixed.isEmpty || scheduleProblem(fixed) != nil ? nil : fixed
+        }
         return s
     }
 

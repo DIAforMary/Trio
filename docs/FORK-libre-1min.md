@@ -836,3 +836,18 @@ Build 80 used the presets only when saving, but the preset sheet clears its list
 - max. 50 characters.
 
 Tests: `MealPresetFieldTests`.
+
+## Automatic insulin suspend: limit from LoopFollow and limit by time of day (12 Dec 2026)
+
+- Settings → Algorithm → Insulin Suspend → "Limit by time of day": rows in half-hour steps, each 60–100 mg/dL, like basal rates (`AutoInsulinPause.Settings.thresholdSchedule`).
+  - Each reading is judged with the limit of its time (`Settings.at(date)`).
+  - A running suspend keeps the limit it started with (`resumeAtMgdl`).
+  - "Use one limit all day" removes the schedule.
+- `set_auto_insulin_pause` now also takes:
+  - `auto_threshold` (fixed limit, mg/dL);
+  - `auto_threshold_schedule` (`[{minutes, mgdl}]`; `[]` removes it).
+- `enabled` is optional now (older LoopFollow builds still work).
+- Anything outside Trio's rules is refused, never clamped.
+- Nightscout notes for limit changes: "Automatic insulin suspend limit 80 → 72 mg/dL (LoopFollow)" and "… limit by time of day: 00:00 75 · 06:00 85 mg/dL (…)".
+- The profile upload carries `trioAutoInsulinSuspend` ({enabled, thresholdMgdl}) and `trioAutoInsulinSuspendSchedule`. A change uploads the profile again (`RemoteAlgorithmSettings.uploadKey`).
+- Tests: `AutoSuspendRemoteLimitTests`, `AutoSuspendScheduleTests`.
