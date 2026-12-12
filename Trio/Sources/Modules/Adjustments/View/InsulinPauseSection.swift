@@ -9,6 +9,7 @@ struct InsulinPauseSection: View {
     @State private var showStartConfirmation = false
     @State private var showResumeConfirmation = false
     @State private var actionError: String?
+    @State private var showScheduleEditor = false
 
     var body: some View {
         pauseSection
@@ -164,11 +165,11 @@ struct InsulinPauseSection: View {
                         }
                     }
                 }
-                NavigationLink {
-                    AutoSuspendScheduleView()
+                Button {
+                    showScheduleEditor = true
                 } label: {
                     HStack {
-                        Text("Limit by time of day")
+                        Text("Limit by time of day").foregroundStyle(.primary)
                         Spacer()
                         Text(
                             manager.autoSettings.hasSchedule
@@ -176,7 +177,11 @@ struct InsulinPauseSection: View {
                                 : String(localized: "off")
                         )
                         .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
                     }
+                }
+                .sheet(isPresented: $showScheduleEditor) {
+                    AutoSuspendScheduleView()
                 }
                 Stepper(
                     value: autoMinimumIOB,
@@ -263,86 +268,107 @@ struct InsulinSuspendSettingsView: View {
 }
 
 /// Fork feature (branch `libre-1min-display`): limit of the automatic insulin
-/// suspend by time of day, edited like basal rates (half-hour steps).
+/// suspend by time of day, edited like basal rates (half-hour steps). Shown as
+/// a sheet with its own navigation, so nothing resets the rows before "Save".
 struct AutoSuspendScheduleView: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var manager = InsulinPauseManager.shared
-    @State private var rows: [AutoInsulinPause.ThresholdEntry] = []
+    @State private var editor = AutoInsulinPause.ScheduleEditor(rows: [])
     @State private var problem: String?
     @State private var loaded = false
 
     private static let startTimes = Array(stride(from: 0, to: 24 * 60, by: AutoInsulinPause.Settings.scheduleStepMinutes))
 
     var body: some View {
-        Form {
-            Section {
-                ForEach(rows.indices, id: \.self) { index in
-                    HStack {
-                        if index == 0 {
-                            Text("00:00")
-                        } else {
-                            Picker("", selection: $rows[index].minutes) {
-                                ForEach(Self.startTimes, id: \.self) { minutes in
-                                    Text(AutoInsulinPause.timeText(minutes)).tag(minutes)
-                                }
-                            }
-                            .labelsHidden()
-                            .fixedSize()
-                        }
-                        Spacer()
-                        Stepper(
-                            value: $rows[index].mgdl,
-                            in: AutoInsulinPause.Settings.thresholdRange,
-                            step: 5
-                        ) {
-                            Text("≤ \(rows[index].mgdl) mg/dL").frame(maxWidth: .infinity, alignment: .trailing)
-                        }
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(editor.rows.indices, id: \.self) { index in
+                        row(index)
                     }
+                    .onDelete { offsets in editor.delete(at: offsets) }
+                    Button("Add") { editor.add() }
+                        .disabled(!editor.canAdd)
+                } footer: {
+                    Text(
+                        "Each limit (60–140 mg/dL) applies from its start time until the next row. A running automatic suspend keeps the limit it started with. Can also be changed from LoopFollow (Remote → Insulin Suspend)."
+                    )
                 }
-                .onDelete { offsets in
-                    rows.remove(atOffsets: IndexSet(offsets.filter { $0 > 0 }))
-                }
-                Button("Add") {
-                    if let next = AutoInsulinPause.nextScheduleEntry(after: rows, fallbackMgdl: manager.autoSettings.thresholdMgdl) {
-                        rows.append(next)
-                    }
-                }
-                .disabled(AutoInsulinPause.nextScheduleEntry(after: rows, fallbackMgdl: 80) == nil)
-            } footer: {
-                Text(
-                    "Each limit applies from its start time until the next row. A running automatic suspend keeps the limit it started with. Can also be changed from LoopFollow (Remote → Insulin Suspend)."
-                )
-            }
-            if let problem {
-                Section { Text(problem).foregroundStyle(.red) }
-            }
-            Section {
-                Button("Save") {
-                    let schedule = AutoInsulinPause.normalizedSchedule(rows)
-                    if let issue = AutoInsulinPause.scheduleProblem(schedule) {
-                        problem = issue
-                        return
-                    }
-                    problem = nil
-                    rows = schedule
-                    var settings = manager.autoSettings
-                    settings.thresholdSchedule = schedule
-                    Task { @MainActor in await manager.updateAutoSettings(settings, source: .trio) }
+                if let problem {
+                    Section { Text(problem).foregroundStyle(.red) }
                 }
                 if manager.autoSettings.hasSchedule {
-                    Button("Use one limit all day (\(manager.autoSettings.thresholdMgdl) mg/dL)", role: .destructive) {
-                        var settings = manager.autoSettings
-                        settings.thresholdSchedule = nil
-                        Task { @MainActor in await manager.updateAutoSettings(settings, source: .trio) }
+                    Section {
+                        Button("Use one limit all day (\(manager.autoSettings.thresholdMgdl) mg/dL)", role: .destructive) {
+                            var settings = manager.autoSettings
+                            settings.thresholdSchedule = nil
+                            Task { @MainActor in
+                                await manager.updateAutoSettings(settings, source: .trio)
+                                dismiss()
+                            }
+                        }
                     }
+                }
+            }
+            .navigationTitle("Limit by time of day")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
                 }
             }
         }
-        .navigationTitle("Limit by time of day")
         .onAppear {
             guard !loaded else { return }
             loaded = true
-            rows = manager.autoSettings.thresholdSchedule
-                ?? [AutoInsulinPause.ThresholdEntry(minutes: 0, mgdl: manager.autoSettings.thresholdMgdl)]
+            editor = AutoInsulinPause.ScheduleEditor(settings: manager.autoSettings)
+        }
+    }
+
+    private func row(_ index: Int) -> some View {
+        HStack {
+            if index == 0 {
+                Text("00:00")
+            } else {
+                Picker("", selection: Binding(
+                    get: { editor.minutes(at: index) },
+                    set: { editor.setMinutes($0, at: index) }
+                )) {
+                    ForEach(Self.startTimes, id: \.self) { minutes in
+                        Text(AutoInsulinPause.timeText(minutes)).tag(minutes)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            Spacer()
+            Stepper(
+                value: Binding(
+                    get: { editor.limit(at: index) },
+                    set: { editor.setLimit($0, at: index) }
+                ),
+                in: AutoInsulinPause.Settings.thresholdRange,
+                step: 5
+            ) {
+                Text("≤ \(editor.limit(at: index)) mg/dL").frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .fixedSize()
+        }
+    }
+
+    private func save() {
+        switch editor.applied(to: manager.autoSettings) {
+        case let .failure(error):
+            problem = error.message
+        case let .success(settings):
+            problem = nil
+            Task { @MainActor in
+                await manager.updateAutoSettings(settings, source: .trio)
+                dismiss()
+            }
         }
     }
 }

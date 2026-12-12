@@ -851,3 +851,7 @@ Tests: `MealPresetFieldTests`.
 - Nightscout notes for limit changes: "Automatic insulin suspend limit 80 → 72 mg/dL (LoopFollow)" and "… limit by time of day: 00:00 75 · 06:00 85 mg/dL (…)".
 - The profile upload carries `trioAutoInsulinSuspend` ({enabled, thresholdMgdl}) and `trioAutoInsulinSuspendSchedule`. A change uploads the profile again (`RemoteAlgorithmSettings.uploadKey`).
 - Tests: `AutoSuspendRemoteLimitTests`, `AutoSuspendScheduleTests`.
+
+### Fix: limit by time of day could not be saved (12 Dec 2026)
+
+The editor was a second NavigationLink inside the router-based settings navigation, so the screen (and its rows) could be reset before "Save". It is now a sheet with its own NavigationStack and Cancel/Save buttons. The edit logic is in `AutoInsulinPause.ScheduleEditor` (pure, tested: `AutoSuspendScheduleEditorTests`).
