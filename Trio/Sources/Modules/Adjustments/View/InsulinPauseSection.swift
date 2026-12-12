@@ -9,6 +9,7 @@ struct InsulinPauseSection: View {
     @State private var showStartConfirmation = false
     @State private var showResumeConfirmation = false
     @State private var actionError: String?
+    @State private var showScheduleEditor = false
 
     var body: some View {
         pauseSection
@@ -151,16 +152,36 @@ struct InsulinPauseSection: View {
         Section {
             Toggle("Automatic insulin suspend", isOn: autoEnabled)
             if manager.autoSettings.enabled {
-                Stepper(
-                    value: autoThreshold,
-                    in: AutoInsulinPause.Settings.thresholdRange,
-                    step: 5
-                ) {
-                    HStack {
-                        Text("Minute reading at or below")
-                        Spacer()
-                        Text("\(manager.autoSettings.thresholdMgdl) mg/dL").foregroundStyle(.secondary)
+                if !manager.autoSettings.hasSchedule {
+                    Stepper(
+                        value: autoThreshold,
+                        in: AutoInsulinPause.Settings.thresholdRange,
+                        step: 5
+                    ) {
+                        HStack {
+                            Text("Minute reading at or below")
+                            Spacer()
+                            Text("\(manager.autoSettings.thresholdMgdl) mg/dL").foregroundStyle(.secondary)
+                        }
                     }
+                }
+                Button {
+                    showScheduleEditor = true
+                } label: {
+                    HStack {
+                        Text("Limit by time of day").foregroundStyle(.primary)
+                        Spacer()
+                        Text(
+                            manager.autoSettings.hasSchedule
+                                ? String(localized: "now \(manager.autoSettings.at(Date()).thresholdMgdl) mg/dL")
+                                : String(localized: "off")
+                        )
+                        .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
+                    }
+                }
+                .sheet(isPresented: $showScheduleEditor) {
+                    AutoSuspendScheduleView()
                 }
                 Stepper(
                     value: autoMinimumIOB,
@@ -181,7 +202,7 @@ struct InsulinPauseSection: View {
                 HStack {
                     Text("Ends at")
                     Spacer()
-                    Text("first reading ≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings)) mg/dL").foregroundStyle(.secondary)
+                    Text("first reading ≥ \(AutoInsulinPause.resumeMgdl(manager.autoSettings.at(Date()))) mg/dL").foregroundStyle(.secondary)
                 }
                 if let decision = manager.lastDecision {
                     Text("Last low reading: \(decision)")
@@ -190,7 +211,7 @@ struct InsulinPauseSection: View {
                 }
                 if !manager.autoArmed, manager.state?.isAutomatic != true {
                     Text(
-                        "Waiting for glucose ≥ \(manager.autoSettings.thresholdMgdl) mg/dL before it can start again (the last automatic suspend was ended with \"Resume insulin\")."
+                        "Waiting for glucose ≥ \(manager.autoSettings.at(Date()).thresholdMgdl) mg/dL before it can start again (the last automatic suspend was ended with \"Resume insulin\")."
                     )
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -243,5 +264,111 @@ struct InsulinSuspendSettingsView: View {
         .background(appState.trioBackgroundColor(for: colorScheme))
         .navigationTitle("Insulin Suspend")
         .navigationBarTitleDisplayMode(.automatic)
+    }
+}
+
+/// Fork feature (branch `libre-1min-display`): limit of the automatic insulin
+/// suspend by time of day, edited like basal rates (half-hour steps). Shown as
+/// a sheet with its own navigation, so nothing resets the rows before "Save".
+struct AutoSuspendScheduleView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var manager = InsulinPauseManager.shared
+    @State private var editor = AutoInsulinPause.ScheduleEditor(rows: [])
+    @State private var problem: String?
+    @State private var loaded = false
+
+    private static let startTimes = Array(stride(from: 0, to: 24 * 60, by: AutoInsulinPause.Settings.scheduleStepMinutes))
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(editor.rows.indices, id: \.self) { index in
+                        row(index)
+                    }
+                    .onDelete { offsets in editor.delete(at: offsets) }
+                    Button("Add") { editor.add() }
+                        .disabled(!editor.canAdd)
+                } footer: {
+                    Text(
+                        "Each limit (60–140 mg/dL) applies from its start time until the next row. A running automatic suspend keeps the limit it started with. Can also be changed from LoopFollow (Remote → Insulin Suspend)."
+                    )
+                }
+                if let problem {
+                    Section { Text(problem).foregroundStyle(.red) }
+                }
+                if manager.autoSettings.hasSchedule {
+                    Section {
+                        Button("Use one limit all day (\(manager.autoSettings.thresholdMgdl) mg/dL)", role: .destructive) {
+                            var settings = manager.autoSettings
+                            settings.thresholdSchedule = nil
+                            Task { @MainActor in
+                                await manager.updateAutoSettings(settings, source: .trio)
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Limit by time of day")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                }
+            }
+        }
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            editor = AutoInsulinPause.ScheduleEditor(settings: manager.autoSettings)
+        }
+    }
+
+    private func row(_ index: Int) -> some View {
+        HStack {
+            if index == 0 {
+                Text("00:00")
+            } else {
+                Picker("", selection: Binding(
+                    get: { editor.minutes(at: index) },
+                    set: { editor.setMinutes($0, at: index) }
+                )) {
+                    ForEach(Self.startTimes, id: \.self) { minutes in
+                        Text(AutoInsulinPause.timeText(minutes)).tag(minutes)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
+            Spacer()
+            Stepper(
+                value: Binding(
+                    get: { editor.limit(at: index) },
+                    set: { editor.setLimit($0, at: index) }
+                ),
+                in: AutoInsulinPause.Settings.thresholdRange,
+                step: 5
+            ) {
+                Text("≤ \(editor.limit(at: index)) mg/dL").frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .fixedSize()
+        }
+    }
+
+    private func save() {
+        switch editor.applied(to: manager.autoSettings) {
+        case let .failure(error):
+            problem = error.message
+        case let .success(settings):
+            problem = nil
+            Task { @MainActor in
+                await manager.updateAutoSettings(settings, source: .trio)
+                dismiss()
+            }
+        }
     }
 }

@@ -93,6 +93,9 @@ struct NightscoutProfileStore: JSON {
     /// and their fingerprints, read by the LoopFollow test branch.
     var trioTherapySchedules: [String: [RemoteTherapySchedule.Entry]]? = nil
     var trioTherapyFingerprints: [String: String]? = nil
+    /// Fork (libre-1min-display): automatic insulin suspend on/off and limit.
+    var trioAutoInsulinSuspend: [String: Int]? = nil
+    var trioAutoInsulinSuspendSchedule: [AutoInsulinPause.ThresholdEntry]? = nil
     /// Remote command types this build accepts; followers hide unsupported actions.
     let remoteCommands: [String]?
     var profileEditLimits: NightscoutProfileEditLimits? = nil
