@@ -260,8 +260,10 @@ enum RemoteAlgorithmSettings {
     /// settings changed in Trio since the last upload, so LoopFollow always
     /// sees the current values.
     static func uploadIfChanged() async {
+        let autoSuspend = await MainActor.run { InsulinPauseManager.shared.autoSettings }
         guard let snapshot = currentSnapshot(),
-              UserDefaults.standard.string(forKey: uploadedFingerprintKey) != snapshot.fingerprint,
+              UserDefaults.standard.string(forKey: uploadedFingerprintKey)
+              != uploadKey(algorithmFingerprint: snapshot.fingerprint, autoSuspend: autoSuspend),
               let nightscout = TrioApp.resolver.resolve(NightscoutManager.self)
         else { return }
         do {
@@ -269,6 +271,18 @@ enum RemoteAlgorithmSettings {
         } catch {
             debug(.nightscout, "Algorithm settings upload failed: \(error)")
         }
+    }
+
+    /// What a profile upload contained: the algorithm fingerprint plus the
+    /// automatic insulin suspend's on/off, limit and limit schedule
+    /// ("…|auto=1:80", "…|auto=1:80:0=75,360=85"), so a change of any of
+    /// them uploads the profile again.
+    static func uploadKey(algorithmFingerprint: String, autoSuspend: AutoInsulinPause.Settings) -> String {
+        var key = "\(algorithmFingerprint)|auto=\(autoSuspend.enabled ? 1 : 0):\(autoSuspend.thresholdMgdl)"
+        if let schedule = autoSuspend.thresholdSchedule, !schedule.isEmpty {
+            key += ":" + schedule.map { "\($0.minutes)=\($0.mgdl)" }.joined(separator: ",")
+        }
+        return key
     }
 
     /// Remembers what the last profile upload contained.

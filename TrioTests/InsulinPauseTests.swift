@@ -1523,3 +1523,358 @@ struct MealPresetFieldTests {
         #expect(MealName.note(typed: "", presets: []) == nil)
     }
 }
+
+@Suite("Automatic insulin suspend: glucose limit from LoopFollow")
+struct AutoSuspendRemoteLimitTests {
+    private func settings(enabled: Bool = true, threshold: Int = 80, iob: Decimal = 0) -> AutoInsulinPause.Settings {
+        var s = AutoInsulinPause.Settings()
+        s.enabled = enabled
+        s.thresholdMgdl = threshold
+        s.minimumIOB = iob
+        return s
+    }
+
+    @Test("Limit only: changes the limit, keeps on/off and IOB minimum") func limitOnly() throws {
+        let old = settings(enabled: false, threshold: 80, iob: 1)
+        let new = try AutoInsulinPause.remoteChange(old, enabled: nil, thresholdMgdl: 72).get()
+        #expect(new.thresholdMgdl == 72)
+        #expect(new.enabled == false)
+        #expect(new.minimumIOB == 1)
+        #expect(new.revision == old.revision)
+    }
+
+    @Test("On/off only: as before (older LoopFollow)") func enabledOnly() throws {
+        let new = try AutoInsulinPause.remoteChange(settings(enabled: false), enabled: true, thresholdMgdl: nil).get()
+        #expect(new.enabled)
+        #expect(new.thresholdMgdl == 80)
+    }
+
+    @Test("On and limit together") func both() throws {
+        let new = try AutoInsulinPause.remoteChange(settings(enabled: false), enabled: true, thresholdMgdl: 90).get()
+        #expect(new.enabled)
+        #expect(new.thresholdMgdl == 90)
+    }
+
+    @Test("Nothing sent is refused") func nothing() {
+        #expect(AutoInsulinPause.remoteChange(settings(), enabled: nil, thresholdMgdl: nil) == .failure(.nothingToChange))
+    }
+
+    @Test("Limits at the range edges are accepted", arguments: [60, 61, 80, 99, 100])
+    func edgesAccepted(value: Int) throws {
+        #expect(try AutoInsulinPause.remoteChange(settings(), enabled: nil, thresholdMgdl: value).get().thresholdMgdl == value)
+    }
+
+    @Test("Limits outside 60–100 mg/dL are refused, not clamped", arguments: [0, 59, 101, 180, -5])
+    func outsideRefused(value: Int) {
+        #expect(AutoInsulinPause.remoteChange(settings(), enabled: true, thresholdMgdl: value) == .failure(.thresholdOutOfRange(value)))
+    }
+
+    @Test("A refused limit does not switch it on either") func refusedKeepsAll() {
+        let result = AutoInsulinPause.remoteChange(settings(enabled: false), enabled: true, thresholdMgdl: 120)
+        guard case .failure = result else {
+            Issue.record("expected failure")
+            return
+        }
+    }
+
+    @Test("Error texts name the range and the value") func errorTexts() {
+        #expect(AutoInsulinPause.RemoteChangeError.thresholdOutOfRange(120).message.contains("120 mg/dL"))
+        #expect(AutoInsulinPause.RemoteChangeError.thresholdOutOfRange(120).message.contains("60–100"))
+        #expect(!AutoInsulinPause.RemoteChangeError.nothingToChange.message.isEmpty)
+    }
+
+    @Test("Range stays 60–100 mg/dL (same as LoopFollow)") func range() {
+        #expect(AutoInsulinPause.Settings.thresholdRange == 60 ... 100)
+    }
+
+    @Test("The new limit is used to start and to end the suspend") func limitUsedForDecisions() throws {
+        let new = try AutoInsulinPause.remoteChange(settings(threshold: 80), enabled: nil, thresholdMgdl: 70).get()
+        #expect(AutoInsulinPause.resumeMgdl(new) == 70)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func context(_ mgdl: Int) -> AutoInsulinPause.Context {
+            AutoInsulinPause.Context(
+                settings: new,
+                latest: .init(id: "b", date: now.addingTimeInterval(-10), mgdl: mgdl),
+                previous: .init(id: "a", date: now.addingTimeInterval(-70), mgdl: mgdl),
+                iob: 1, iobDate: now, now: now,
+                pauseRunning: false, pumpSuspended: false, armed: true
+            )
+        }
+        // 75 mg/dL was low with 80, is not low with 70.
+        if case .start = AutoInsulinPause.decide(context(75)) { Issue.record("75 must not start with limit 70") }
+        guard case .start = AutoInsulinPause.decide(context(70)) else {
+            Issue.record("70 must start with limit 70")
+            return
+        }
+    }
+
+    @Test("Confirmation: on with rule, limit change shown") func confirmation() {
+        #expect(AutoInsulinPause.remoteConfirmation(old: settings(threshold: 80), new: settings(threshold: 75))
+            == "Automatic insulin suspend ON (≤ 75 mg/dL, until ≥ 75 mg/dL) · limit 80 → 75 mg/dL")
+        #expect(AutoInsulinPause.remoteConfirmation(old: settings(enabled: false), new: settings(enabled: false, threshold: 90))
+            == "Automatic insulin suspend OFF · limit 80 → 90 mg/dL")
+        #expect(AutoInsulinPause.remoteConfirmation(old: settings(enabled: true), new: settings(enabled: false))
+            == "Automatic insulin suspend OFF")
+        #expect(AutoInsulinPause.remoteConfirmation(old: settings(), new: settings(iob: 1))
+            == "Automatic insulin suspend ON (≤ 80 mg/dL with IOB ≥ 1.0 U, until ≥ 80 mg/dL)")
+    }
+
+    @Test("Nightscout note: switch, limit change, nothing") func notes() {
+        #expect(AutoInsulinPause.settingsNote(old: settings(enabled: false), new: settings(), sourceLabel: "LoopFollow")
+            == "Automatic insulin suspend turned ON (LoopFollow): ≤ 80 mg/dL, until ≥ 80 mg/dL")
+        #expect(AutoInsulinPause.settingsNote(old: settings(), new: settings(enabled: false), sourceLabel: "Trio")
+            == "Automatic insulin suspend turned OFF (Trio)")
+        #expect(AutoInsulinPause.settingsNote(old: settings(), new: settings(threshold: 72), sourceLabel: "LoopFollow")
+            == "Automatic insulin suspend limit 80 → 72 mg/dL (LoopFollow)")
+        #expect(AutoInsulinPause.settingsNote(old: settings(), new: settings(iob: 2), sourceLabel: "Trio") == nil)
+        #expect(AutoInsulinPause.settingsNote(old: settings(), new: settings(), sourceLabel: "Trio") == nil)
+    }
+
+    @Test("Switch and limit change together: one ON note with the new limit") func switchAndLimit() {
+        #expect(AutoInsulinPause.settingsNote(old: settings(enabled: false), new: settings(threshold: 90), sourceLabel: "LoopFollow")
+            == "Automatic insulin suspend turned ON (LoopFollow): ≤ 90 mg/dL, until ≥ 90 mg/dL")
+    }
+
+    @Test("Profile values for LoopFollow") func profileValues() {
+        #expect(AutoInsulinPause.profileValues(settings(enabled: true, threshold: 75)) == ["enabled": 1, "thresholdMgdl": 75])
+        #expect(AutoInsulinPause.profileValues(settings(enabled: false, threshold: 100)) == ["enabled": 0, "thresholdMgdl": 100])
+    }
+
+    @Test("Profile upload key changes with on/off and limit, not with IOB") func uploadKey() {
+        let a = RemoteAlgorithmSettings.uploadKey(algorithmFingerprint: "abc", autoSuspend: settings())
+        #expect(a == "abc|auto=1:80")
+        #expect(RemoteAlgorithmSettings.uploadKey(algorithmFingerprint: "abc", autoSuspend: settings(threshold: 81)) != a)
+        #expect(RemoteAlgorithmSettings.uploadKey(algorithmFingerprint: "abc", autoSuspend: settings(enabled: false)) != a)
+        #expect(RemoteAlgorithmSettings.uploadKey(algorithmFingerprint: "abd", autoSuspend: settings()) != a)
+        #expect(RemoteAlgorithmSettings.uploadKey(algorithmFingerprint: "abc", autoSuspend: settings(iob: 1)) == a)
+    }
+
+    @Test("Command: auto_threshold decoded, description lists it") func decode() throws {
+        let json = #"{"user":"LoopFollow","command_type":"set_auto_insulin_pause","timestamp":1800000000,"auto_threshold":72}"#
+        let payload = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(payload.commandType == .setAutoInsulinPause)
+        #expect(payload.autoThreshold == 72)
+        #expect(payload.enabled == nil)
+        #expect(payload.humanReadableDescription().contains("Automatic Insulin Suspend: limit 72 mg/dL."))
+    }
+
+    @Test("Command: on + limit, and on only (old LoopFollow)") func decodeBoth() throws {
+        let both = #"{"user":"u","command_type":"set_auto_insulin_pause","timestamp":1,"enabled":true,"auto_threshold":90}"#
+        let p1 = try JSONDecoder().decode(CommandPayload.self, from: Data(both.utf8))
+        #expect(p1.humanReadableDescription().contains("Automatic Insulin Suspend: on, limit 90 mg/dL."))
+        let old = #"{"user":"u","command_type":"set_auto_insulin_pause","timestamp":1,"enabled":false}"#
+        let p2 = try JSONDecoder().decode(CommandPayload.self, from: Data(old.utf8))
+        #expect(p2.autoThreshold == nil)
+        #expect(p2.humanReadableDescription().contains("Automatic Insulin Suspend: off."))
+    }
+}
+
+@Suite("Automatic insulin suspend: limit by time of day")
+struct AutoSuspendScheduleTests {
+    typealias E = AutoInsulinPause.ThresholdEntry
+    private let day = [E(minutes: 0, mgdl: 75), E(minutes: 360, mgdl: 85), E(minutes: 1320, mgdl: 70)]
+
+    private var utc: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(identifier: "UTC")!
+        return c
+    }
+
+    /// 1 Jan 2027, hh:mm UTC
+    private func at(_ hour: Int, _ minute: Int = 0) -> Date {
+        utc.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: hour, minute: minute))!
+    }
+
+    private func settings(_ schedule: [E]? = nil, threshold: Int = 80, enabled: Bool = true) -> AutoInsulinPause.Settings {
+        var s = AutoInsulinPause.Settings()
+        s.enabled = enabled
+        s.thresholdMgdl = threshold
+        s.thresholdSchedule = schedule
+        return s
+    }
+
+    @Test("Scheduled limit: latest start at or before the time", arguments: [
+        (0, 75), (1, 75), (359, 75), (360, 85), (361, 85), (1319, 85), (1320, 70), (1439, 70),
+    ])
+    func scheduled(minutes: Int, expected: Int) {
+        #expect(AutoInsulinPause.scheduledThreshold(day, minutes: minutes) == expected)
+    }
+
+    @Test("Scheduled limit ignores row order; empty schedule gives nil") func unordered() {
+        #expect(AutoInsulinPause.scheduledThreshold(day.reversed(), minutes: 400) == 85)
+        #expect(AutoInsulinPause.scheduledThreshold([], minutes: 400) == nil)
+    }
+
+    @Test("Settings.at uses the schedule, keeps everything else") func settingsAt() {
+        let s = settings(day, threshold: 80)
+        #expect(s.at(at(3), calendar: utc).thresholdMgdl == 75)
+        #expect(s.at(at(6), calendar: utc).thresholdMgdl == 85)
+        #expect(s.at(at(23, 30), calendar: utc).thresholdMgdl == 70)
+        #expect(s.at(at(6), calendar: utc).thresholdSchedule == day)
+        #expect(s.at(at(6), calendar: utc).enabled)
+    }
+
+    @Test("Without a schedule the fixed limit applies all day") func noSchedule() {
+        #expect(settings(nil, threshold: 80).at(at(6), calendar: utc).thresholdMgdl == 80)
+        #expect(settings([], threshold: 80).at(at(6), calendar: utc).thresholdMgdl == 80)
+        #expect(!settings([]).hasSchedule)
+        #expect(settings(day).hasSchedule)
+    }
+
+    @Test("Start decision uses the limit of the reading's time") func decisionPerTime() {
+        let s = settings(day)
+        func decide(_ hour: Int, _ mgdl: Int) -> AutoInsulinPause.Decision {
+            let now = at(hour)
+            return AutoInsulinPause.decide(AutoInsulinPause.Context(
+                settings: s.at(now, calendar: utc),
+                latest: .init(id: "b", date: now.addingTimeInterval(-10), mgdl: mgdl),
+                previous: .init(id: "a", date: now.addingTimeInterval(-70), mgdl: mgdl),
+                iob: 1, iobDate: now, now: now,
+                pauseRunning: false, pumpSuspended: false, armed: true
+            ))
+        }
+        // 80 mg/dL: not low at night (limit 75), low in the day (limit 85).
+        #expect(decide(3, 80) == .skip(.notLow))
+        guard case .start = decide(12, 80) else {
+            Issue.record("80 must start with limit 85")
+            return
+        }
+    }
+
+    @Test("Re-arm uses the limit of the reading's time") func rearmPerTime() {
+        let s = settings(day)
+        #expect(!AutoInsulinPause.armed(current: false, readingMgdl: 80, settings: s.at(at(12), calendar: utc)))
+        #expect(AutoInsulinPause.armed(current: false, readingMgdl: 80, settings: s.at(at(3), calendar: utc)))
+    }
+
+    @Test("Valid schedules", arguments: [
+        [E(minutes: 0, mgdl: 80)],
+        [E(minutes: 0, mgdl: 60), E(minutes: 30, mgdl: 100)],
+        [E(minutes: 0, mgdl: 75), E(minutes: 360, mgdl: 85), E(minutes: 1410, mgdl: 70)],
+    ])
+    func valid(schedule: [E]) {
+        #expect(AutoInsulinPause.scheduleProblem(schedule) == nil)
+    }
+
+    @Test("48 half-hour rows are allowed, 49 are not") func maxRows() {
+        let full = (0 ..< 48).map { E(minutes: $0 * 30, mgdl: 80) }
+        #expect(AutoInsulinPause.scheduleProblem(full) == nil)
+        #expect(AutoInsulinPause.scheduleProblem(full + [E(minutes: 1440, mgdl: 80)]) != nil)
+    }
+
+    @Test("Invalid schedules name the problem", arguments: [
+        ([E](), "1 to 48"),
+        ([E(minutes: 30, mgdl: 80)], "00:00"),
+        ([E(minutes: 0, mgdl: 80), E(minutes: 45, mgdl: 80)], "full or half hours"),
+        ([E(minutes: 0, mgdl: 80), E(minutes: 1440, mgdl: 80)], "full or half hours"),
+        ([E(minutes: 0, mgdl: 80), E(minutes: 360, mgdl: 80), E(minutes: 360, mgdl: 85)], "in order"),
+        ([E(minutes: 0, mgdl: 80), E(minutes: 360, mgdl: 80), E(minutes: 300, mgdl: 85)], "in order"),
+        ([E(minutes: 0, mgdl: 59)], "outside 60–100"),
+        ([E(minutes: 0, mgdl: 80), E(minutes: 60, mgdl: 101)], "at 01:00 is outside"),
+    ])
+    func invalid(schedule: [E], expected: String) {
+        let problem = AutoInsulinPause.scheduleProblem(schedule)
+        #expect(problem?.contains(expected) == true, "\(problem ?? "nil")")
+    }
+
+    @Test("Remote: schedule set, removed, refused") func remote() throws {
+        let set = try AutoInsulinPause.remoteChange(settings(), enabled: nil, thresholdMgdl: nil, schedule: day).get()
+        #expect(set.thresholdSchedule == day)
+        let removed = try AutoInsulinPause.remoteChange(set, enabled: nil, thresholdMgdl: nil, schedule: []).get()
+        #expect(removed.thresholdSchedule == nil)
+        #expect(removed.thresholdMgdl == 80)
+        let bad = AutoInsulinPause.remoteChange(set, enabled: true, thresholdMgdl: 70, schedule: [E(minutes: 0, mgdl: 120)])
+        guard case let .failure(.invalidSchedule(problem)) = bad else {
+            Issue.record("expected invalidSchedule")
+            return
+        }
+        #expect(problem.contains("120"))
+        #expect(AutoInsulinPause.RemoteChangeError.invalidSchedule(problem).message.hasPrefix("Command rejected:"))
+    }
+
+    @Test("Remote: schedule alone counts as a change; omitted schedule stays") func remoteKeeps() throws {
+        #expect((try? AutoInsulinPause.remoteChange(settings(), enabled: nil, thresholdMgdl: nil, schedule: day).get()) != nil)
+        let kept = try AutoInsulinPause.remoteChange(settings(day), enabled: false, thresholdMgdl: nil).get()
+        #expect(kept.thresholdSchedule == day)
+        #expect(!kept.enabled)
+    }
+
+    @Test("Change texts: schedule set, removed, fixed limit while a schedule is set") func changeTexts() {
+        #expect(AutoInsulinPause.limitChangeText(old: settings(), new: settings(day))
+            == "limit by time of day: 00:00 75 · 06:00 85 · 22:00 70 mg/dL")
+        #expect(AutoInsulinPause.limitChangeText(old: settings(day), new: settings(nil, threshold: 80))
+            == "limit by time of day removed, 80 mg/dL all day")
+        // Fixed limit changed while a schedule applies: not in effect, no text.
+        #expect(AutoInsulinPause.limitChangeText(old: settings(day, threshold: 80), new: settings(day, threshold: 90)) == nil)
+        #expect(AutoInsulinPause.limitChangeText(old: settings(day), new: settings(day)) == nil)
+    }
+
+    @Test("Note and confirmation for a schedule change") func noteAndConfirmation() {
+        #expect(AutoInsulinPause.settingsNote(old: settings(), new: settings(day), sourceLabel: "LoopFollow", now: at(12))
+            == "Automatic insulin suspend limit by time of day: 00:00 75 · 06:00 85 · 22:00 70 mg/dL (LoopFollow)")
+        let confirmation = AutoInsulinPause.remoteConfirmation(old: settings(), new: settings(day), now: at(12))
+        #expect(confirmation.hasPrefix("Automatic insulin suspend ON (≤ "))
+        #expect(confirmation.contains("(by time of day)"))
+        #expect(confirmation.hasSuffix("limit by time of day: 00:00 75 · 06:00 85 · 22:00 70 mg/dL"))
+    }
+
+    @Test("Rule text without a schedule has no time-of-day hint") func ruleTextFixed() {
+        #expect(AutoInsulinPause.ruleText(settings(nil, threshold: 75)) == "≤ 75 mg/dL, until ≥ 75 mg/dL")
+    }
+
+    @Test("Schedule text and time text") func texts() {
+        #expect(AutoInsulinPause.timeText(0) == "00:00")
+        #expect(AutoInsulinPause.timeText(1410) == "23:30")
+        #expect(AutoInsulinPause.scheduleText([E(minutes: 0, mgdl: 80)]) == "00:00 80 mg/dL")
+    }
+
+    @Test("Add row: one hour later, then half an hour at the end of the day, then none") func nextRow() {
+        #expect(AutoInsulinPause.nextScheduleEntry(after: [], fallbackMgdl: 80) == E(minutes: 0, mgdl: 80))
+        #expect(AutoInsulinPause.nextScheduleEntry(after: [E(minutes: 0, mgdl: 75)], fallbackMgdl: 80) == E(minutes: 60, mgdl: 75))
+        #expect(AutoInsulinPause.nextScheduleEntry(after: [E(minutes: 0, mgdl: 75), E(minutes: 1380, mgdl: 70)], fallbackMgdl: 80)
+            == E(minutes: 1410, mgdl: 70))
+        #expect(AutoInsulinPause.nextScheduleEntry(after: [E(minutes: 0, mgdl: 75), E(minutes: 1410, mgdl: 70)], fallbackMgdl: 80) == nil)
+        let full = (0 ..< 48).map { E(minutes: $0 * 30, mgdl: 80) }
+        #expect(AutoInsulinPause.nextScheduleEntry(after: full, fallbackMgdl: 80) == nil)
+    }
+
+    @Test("Editor saves rows in time order") func normalized() {
+        let rows = [E(minutes: 0, mgdl: 75), E(minutes: 720, mgdl: 90), E(minutes: 360, mgdl: 85)]
+        #expect(AutoInsulinPause.normalizedSchedule(rows).map(\.minutes) == [0, 360, 720])
+    }
+
+    @Test("Clamping keeps a valid schedule, fixes limits, drops a broken one") func clamped() {
+        #expect(AutoInsulinPause.clamped(settings(day)).thresholdSchedule == day)
+        let high = AutoInsulinPause.clamped(settings([E(minutes: 0, mgdl: 140)]))
+        #expect(high.thresholdSchedule == [E(minutes: 0, mgdl: 100)])
+        #expect(AutoInsulinPause.clamped(settings([E(minutes: 30, mgdl: 80)])).thresholdSchedule == nil)
+        #expect(AutoInsulinPause.clamped(settings([])).thresholdSchedule == nil)
+    }
+
+    @Test("Stored settings: old ones without schedule still load; schedule round-trips") func coding() throws {
+        let old = #"{"enabled":true,"thresholdMgdl":80,"minimumIOB":0,"revision":2}"#
+        let decoded = try JSONDecoder().decode(AutoInsulinPause.Settings.self, from: Data(old.utf8))
+        #expect(decoded.thresholdSchedule == nil)
+        let s = settings(day)
+        let back = try JSONDecoder().decode(AutoInsulinPause.Settings.self, from: JSONEncoder().encode(s))
+        #expect(back == s)
+    }
+
+    @Test("Upload key includes the schedule") func uploadKey() {
+        #expect(RemoteAlgorithmSettings.uploadKey(algorithmFingerprint: "f", autoSuspend: settings(day))
+            == "f|auto=1:80:0=75,360=85,1320=70")
+        #expect(RemoteAlgorithmSettings.uploadKey(algorithmFingerprint: "f", autoSuspend: settings([])) == "f|auto=1:80")
+    }
+
+    @Test("Command: auto_threshold_schedule decoded; empty list means remove") func command() throws {
+        let json = #"{"user":"u","command_type":"set_auto_insulin_pause","timestamp":1,"auto_threshold_schedule":[{"minutes":0,"mgdl":75},{"minutes":360,"mgdl":85}]}"#
+        let p = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(p.autoThresholdSchedule == [E(minutes: 0, mgdl: 75), E(minutes: 360, mgdl: 85)])
+        #expect(p.humanReadableDescription().contains("limit by time of day 00:00 75 · 06:00 85 mg/dL"))
+        let empty = #"{"user":"u","command_type":"set_auto_insulin_pause","timestamp":1,"auto_threshold_schedule":[]}"#
+        let q = try JSONDecoder().decode(CommandPayload.self, from: Data(empty.utf8))
+        #expect(q.autoThresholdSchedule == [])
+        #expect(q.humanReadableDescription().contains("limit by time of day removed"))
+    }
+}
+

@@ -8,6 +8,9 @@ on:
   push:
     branches:
       - libre-1min-display
+  pull_request:
+    branches:
+      - libre-1min-display
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -79,6 +82,8 @@ jobs:
             -only-testing:TrioTests/MealNameTests \
             -only-testing:TrioTests/PumpSiteChangeEdgeTests \
             -only-testing:TrioTests/MealPresetFieldTests \
+            -only-testing:TrioTests/AutoSuspendRemoteLimitTests \
+            -only-testing:TrioTests/AutoSuspendScheduleTests \
             2>&1 | tee xcodebuild-test.log
 
       - name: Show errors
