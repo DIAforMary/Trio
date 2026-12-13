@@ -86,6 +86,7 @@ jobs:
             -only-testing:TrioTests/AutoSuspendScheduleTests \
             -only-testing:TrioTests/AutoSuspendRange140Tests \
             -only-testing:TrioTests/AutoSuspendScheduleEditorTests \
+            -only-testing:TrioTests/BasalChangeNoteTests \
             2>&1 | tee xcodebuild-test.log
 
       - name: Show errors

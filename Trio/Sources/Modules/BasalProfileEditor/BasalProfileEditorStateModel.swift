@@ -17,6 +17,7 @@ extension [Decimal] {
 extension BasalProfileEditor {
     @Observable final class StateModel: BaseStateModel<Provider> {
         @ObservationIgnored @Injected() private var therapyProfileManager: TherapyProfileManager!
+        @ObservationIgnored @Injected() private var nightscoutManager: NightscoutManager! // fork (libre-1min-display)
         @ObservationIgnored var profileName: String?
         @ObservationIgnored private var editedProfile: TrioTherapyProfile?
         /// The active profile when the editor opened; a save of the live settings is refused once it changed.
@@ -180,6 +181,12 @@ extension BasalProfileEditor {
                         for try await _ in provider.saveProfile(profile).values {}
                     }
                     info(.settings, "Basal profile saved with \(profile.count) entries")
+                    // Fork (libre-1min-display): note for LoopFollow, so the pump's
+                    // brief suspend/resume is shown as "Basal rate change".
+                    let changeNote = RemoteBasalSchedule.changeNote(RemoteBasalSchedule.entries(from: profile), source: "Trio")
+                    Task.detached(priority: .low) { [nightscoutManager] in
+                        await nightscoutManager?.uploadNoteTreatment(note: changeNote)
+                    }
                     initialItems = items.map { Item(rateIndex: $0.rateIndex, timeIndex: $0.timeIndex) }
                     hasUnsupportedRates = false
                 } catch let profileError as TherapyProfileError {
