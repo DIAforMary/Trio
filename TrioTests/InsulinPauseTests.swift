@@ -2073,3 +2073,40 @@ struct AutoSuspendScheduleEditorTests {
         #expect(saved.hasSchedule)
     }
 }
+
+@Suite("Basal rate change note for LoopFollow")
+struct BasalChangeNoteTests {
+    typealias Entry = RemoteBasalSchedule.Entry
+
+    @Test("Note lists times, rates and the daily total, with its source") func note() {
+        let entries = [Entry(minutes: 0, milliunits: 800), Entry(minutes: 360, milliunits: 1000)]
+        #expect(RemoteBasalSchedule.changeNote(entries, source: "Trio")
+            == "Basal rate change (Trio): 00:00 0.80 · 06:00 1.00 U/h · 22.80 U/day")
+        #expect(RemoteBasalSchedule.changeNote(entries, source: "LoopFollow").hasPrefix("Basal rate change (LoopFollow): "))
+    }
+
+    @Test("Rows are listed in time order") func sorted() {
+        let entries = [Entry(minutes: 720, milliunits: 500), Entry(minutes: 0, milliunits: 1000)]
+        #expect(RemoteBasalSchedule.changeNote(entries, source: "Trio").contains("00:00 1.00 · 12:00 0.50 U/h"))
+    }
+
+    @Test("More than 6 rows are shortened with …, total still over all rows") func shortened() {
+        let entries = (0 ..< 8).map { Entry(minutes: $0 * 180, milliunits: 1000) }
+        let note = RemoteBasalSchedule.changeNote(entries, source: "Trio")
+        #expect(note.contains("15:00 1.00 · … U/h"))
+        #expect(!note.contains("18:00"))
+        #expect(note.hasSuffix("24.00 U/day"))
+    }
+
+    @Test("Starts with the prefix LoopFollow looks for") func prefix() {
+        #expect(RemoteBasalSchedule.changeNotePrefix == "Basal rate change")
+        #expect(RemoteBasalSchedule.changeNote([Entry(minutes: 0, milliunits: 50)], source: "Trio").hasPrefix("Basal rate change"))
+        #expect(RemoteBasalSchedule.changeNote([Entry(minutes: 0, milliunits: 50)], source: "Trio") == "Basal rate change (Trio): 00:00 0.05 U/h · 1.20 U/day")
+    }
+
+    @Test("Note from Trio's stored basal profile") func fromProfile() {
+        let profile = [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: 0.75)]
+        #expect(RemoteBasalSchedule.changeNote(RemoteBasalSchedule.entries(from: profile), source: "Trio")
+            == "Basal rate change (Trio): 00:00 0.75 U/h · 18.00 U/day")
+    }
+}

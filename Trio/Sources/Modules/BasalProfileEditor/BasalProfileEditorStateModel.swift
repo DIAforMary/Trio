@@ -120,6 +120,16 @@ extension BasalProfileEditor {
                             }
                         }
 
+                        // Fork (libre-1min-display): note for LoopFollow, so the pump's
+                        // brief suspend/resume is shown as "Basal rate change".
+                        let changeNote = RemoteBasalSchedule.changeNote(
+                            RemoteBasalSchedule.entries(from: profile),
+                            source: "Trio"
+                        )
+                        Task.detached(priority: .low) {
+                            await self.nightscout.uploadNoteTreatment(note: changeNote)
+                        }
+
                         Task.detached(priority: .low) {
                             do {
                                 debug(.nightscout, "Attempting to upload basal rates to Nightscout")

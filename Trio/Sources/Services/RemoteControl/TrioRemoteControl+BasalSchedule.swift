@@ -156,6 +156,21 @@ enum RemoteBasalSchedule {
         String(format: "%.2f", NSDecimalNumber(decimal: rate).doubleValue)
     }
 
+    /// Start of the Nightscout note sent when basal rates are saved. LoopFollow
+    /// (test branch) shows it as a "Basal rate change" dot and knows that the
+    /// pump's brief suspend/resume around it is no insulin suspend.
+    static let changeNotePrefix = "Basal rate change"
+    /// Rows listed in the note; more are shortened to "…".
+    static let changeNoteRows = 6
+
+    /// "Basal rate change (Trio): 00:00 0.80 · 06:00 1.00 U/h · 21.60 U/day"
+    static func changeNote(_ entries: [Entry], source: String) -> String {
+        let sorted = entries.sorted { $0.minutes < $1.minutes }
+        var rows = sorted.prefix(changeNoteRows).map { "\(timeText($0.minutes)) \(rateText(rate($0)))" }
+        if sorted.count > changeNoteRows { rows.append("…") }
+        return "\(changeNotePrefix) (\(source)): \(rows.joined(separator: " · ")) U/h · \(rateText(totalPerDay(sorted))) U/day"
+    }
+
     /// Short summary for the confirmation, e.g. "4 rates, 14.85 U/day".
     static func summary(_ entries: [Entry]) -> String {
         "\(entries.count) rate\(entries.count == 1 ? "" : "s"), \(rateText(totalPerDay(entries))) U/day"
@@ -238,7 +253,9 @@ extension TrioRemoteControl {
         let summary = RemoteBasalSchedule.summary(sent)
         debug(.remoteControl, "Basal rates changed from LoopFollow: \(summary)")
         notifyOnPhone(summary)
+        let changeNote = RemoteBasalSchedule.changeNote(sent, source: "LoopFollow")
         Task.detached(priority: .low) { [nightscoutManager] in
+            await nightscoutManager?.uploadNoteTreatment(note: changeNote)
             try? await nightscoutManager?.uploadProfiles()
         }
         if let tidepool = TrioApp.resolver.resolve(TidepoolManager.self) {
