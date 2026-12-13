@@ -855,3 +855,11 @@ Tests: `MealPresetFieldTests`.
 ### Fix: limit by time of day could not be saved (12 Dec 2026)
 
 The editor was a second NavigationLink inside the router-based settings navigation, so the screen (and its rows) could be reset before "Save". It is now a sheet with its own NavigationStack and Cancel/Save buttons. The edit logic is in `AutoInsulinPause.ScheduleEditor` (pure, tested: `AutoSuspendScheduleEditorTests`).
+
+## "Basal rate change" note (13 Dec 2026)
+
+When basal rates are saved in Trio (Settings → Therapy → Basal Rates) or from LoopFollow, Trio uploads a note such as "Basal rate change (Trio): 00:00 0.80 · 06:00 1.00 U/h · 22.80 U/day" (`RemoteBasalSchedule.changeNote`, max. 6 rows).
+
+Background: the pod suspends for a few seconds to take the new rates. Trio uploads the "PumpSuspend" note at once but the "PumpResume" note only after the pod confirmed it. In between, LoopFollow showed a red "Manual insulin suspend" bar. With this note, LoopFollow treats the pump notes around it as a basal change.
+
+Tests: `BasalChangeNoteTests`.
