@@ -11,6 +11,14 @@ on:
   pull_request:
     branches:
       - libre-1min-display
+  # Called by the build workflow before a scheduled build of the test branch.
+  workflow_call:
+    inputs:
+      ref:
+        description: Branch to test (after the upstream sync)
+        type: string
+        required: false
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,6 +41,7 @@ jobs:
         with:
           fetch-depth: 1
           submodules: recursive
+          ref: ${{ inputs.ref }}
 
       - name: Resolve Swift packages
         run: |

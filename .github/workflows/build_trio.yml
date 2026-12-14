@@ -186,18 +186,37 @@ jobs:
           (vars.SCHEDULED_BUILD != 'false' && needs.check_status.outputs.IS_SECOND_IN_MONTH == 'true') ||
           (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true' )
 
+  # Fork (libre-1min-display): before a scheduled build, run the fork's tests on
+  # the test branch as it is after the upstream sync. A failure stops the build,
+  # so a Sunday update from upstream never reaches TestFlight untested.
+  # (Scheduled runs use the default branch: set the fork's default branch to
+  # libre-1min-display so Sundays build the test branch instead of main.)
+  fork_tests:
+    needs: check_status
+    name: Fork tests before scheduled build
+    if: |
+      github.event_name == 'schedule' && (
+        (vars.SCHEDULED_BUILD != 'false' && needs.check_status.outputs.IS_SECOND_IN_MONTH == 'true') ||
+        (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true'))
+    uses: ./.github/workflows/check_1min_export.yml
+    with:
+      ref: ${{ github.ref_name }}
+
   # Builds Trio
   build:
     name: Build
-    needs: [check_certs, check_status]
+    needs: [check_certs, check_status, fork_tests]
     runs-on: macos-26
     permissions:
       contents: write
+    # Fork: only after the fork tests passed (scheduled) or were not needed (manual start).
     if:
       | # builds with manual start; if scheduled: once a month or when new commits are found
+      !cancelled() && needs.check_certs.result == 'success' &&
+      (needs.fork_tests.result == 'success' || needs.fork_tests.result == 'skipped') && (
       github.event_name == 'workflow_dispatch' ||
         (vars.SCHEDULED_BUILD != 'false' && needs.check_status.outputs.IS_SECOND_IN_MONTH == 'true') ||
-        (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true' )
+        (vars.SCHEDULED_SYNC != 'false' && needs.check_status.outputs.NEW_COMMITS == 'true' ))
     steps:
       - name: Select Xcode version
         run: "sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer"
