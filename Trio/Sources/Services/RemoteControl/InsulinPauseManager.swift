@@ -107,6 +107,7 @@ import UserNotifications
             if let pumpManager { manager.pumpManager = pumpManager }
             await manager.check(now: now)
             await manager.retryPendingNotes()
+            await RemoteAlgorithmSettings.uploadIfChanged()
         }
     }
 

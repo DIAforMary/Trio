@@ -22,6 +22,18 @@ struct CommandPayload: Decodable, Sendable {
     var scheduledTime: TimeInterval?
     /// Fork (libre-1min-display): on/off for `set_auto_insulin_pause`.
     var enabled: Bool?
+    /// Fork (libre-1min-display): new basal rates for `set_basal_schedule`.
+    var basalSchedule: [RemoteBasalSchedule.Entry]?
+    /// Fork (libre-1min-display): fingerprint of the basal rates LoopFollow edited.
+    var basalFingerprint: String?
+    /// Fork (libre-1min-display): changed algorithm settings for `set_algorithm_settings`.
+    var algorithmSettings: [String: String]?
+    /// Fork (libre-1min-display): fingerprint of the algorithm settings LoopFollow showed.
+    var algorithmFingerprint: String?
+    /// Fork (libre-1min-display): ISF / carb ratio / target schedule for `set_therapy_schedule`.
+    var therapyScheduleKind: RemoteTherapySchedule.Kind?
+    var therapySchedule: [RemoteTherapySchedule.Entry]?
+    var therapyFingerprint: String?
     var commandId: String?
     var mealId: String?
     var profileName: String?
@@ -66,6 +78,13 @@ struct CommandPayload: Decodable, Sendable {
         case fat
         case overrideName
         case enabled
+        case basalSchedule = "basal_schedule"
+        case basalFingerprint = "basal_fingerprint"
+        case algorithmSettings = "algorithm_settings"
+        case algorithmFingerprint = "algorithm_fingerprint"
+        case therapyScheduleKind = "therapy_schedule_kind"
+        case therapySchedule = "therapy_schedule"
+        case therapyFingerprint = "therapy_fingerprint"
         case commandType = "command_type"
         case bolusAmount = "bolus_amount"
         case scheduledTime = "scheduled_time"
@@ -127,6 +146,12 @@ struct CommandPayload: Decodable, Sendable {
             description += "Cancel Insulin Suspend command."
         case .setAutoInsulinPause:
             description += "Automatic Insulin Suspend: \(enabled.map { $0 ? "on" : "off" } ?? "unknown")."
+        case .setBasalSchedule:
+            description += "Basal Rates: \(basalSchedule.map { RemoteBasalSchedule.summary($0) } ?? "none")."
+        case .setAlgorithmSettings:
+            description += "Algorithm Settings: \(algorithmSettings.map { $0.keys.sorted().joined(separator: ", ") } ?? "none")."
+        case .setTherapySchedule:
+            description += "\(therapyScheduleKind?.title ?? "Therapy schedule"): \(therapySchedule?.count ?? 0) entries."
         case .switchProfile:
             description += "Switch Profile command."
         case .saveProfile:
@@ -160,6 +185,9 @@ extension TrioRemoteControl {
         case insulinPause = "insulin_pause"
         case cancelInsulinPause = "cancel_insulin_pause"
         case setAutoInsulinPause = "set_auto_insulin_pause"
+        case setBasalSchedule = "set_basal_schedule"
+        case setAlgorithmSettings = "set_algorithm_settings"
+        case setTherapySchedule = "set_therapy_schedule"
         case deleteMeal = "delete_meal"
         case editMeal = "edit_meal"
         case switchProfile = "switch_profile"
@@ -197,6 +225,12 @@ extension TrioRemoteControl {
                 return "Cancel Insulin Suspend"
             case .setAutoInsulinPause:
                 return "Automatic Insulin Suspend"
+            case .setBasalSchedule:
+                return "Basal Rates"
+            case .setAlgorithmSettings:
+                return "Algorithm Settings"
+            case .setTherapySchedule:
+                return "Therapy Schedule"
             case .deleteMeal:
                 return "Delete Meal"
             case .editMeal:

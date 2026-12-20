@@ -839,7 +839,7 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                 let expireDate = BuildDetails.shared.calculateExpirationDate()
                 let remoteCommands = TrioRemoteControl.CommandType.supported.map(\.rawValue)
 
-                let profileStore = NightscoutProfileStore(
+                var profileStore = NightscoutProfileStore(
                     defaultProfile: defaultProfile,
                     startDate: now,
                     mills: Int(now.timeIntervalSince1970) * 1000,
@@ -857,6 +857,13 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                     scheduledSwitches: scheduledSwitches,
                     scheduledSwitchesFingerprint: scheduledSwitches.fingerprint
                 )
+                // Fork (libre-1min-display): algorithm settings for LoopFollow.
+                let algorithmSnapshot = RemoteAlgorithmSettings.currentSnapshot()
+                profileStore.trioAlgorithmSettings = algorithmSnapshot?.values
+                profileStore.trioAlgorithmFingerprint = algorithmSnapshot?.fingerprint
+                let therapySnapshot = RemoteTherapySchedule.currentSnapshot()
+                profileStore.trioTherapySchedules = therapySnapshot?.schedules
+                profileStore.trioTherapyFingerprints = therapySnapshot?.fingerprints
 
                 guard let nightscout = nightscoutAPI, isNetworkReachable else {
                     if !isNetworkReachable {
@@ -868,6 +875,7 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
                 }
 
                 try await nightscout.uploadProfile(profileStore)
+                if let fingerprint = algorithmSnapshot?.fingerprint { RemoteAlgorithmSettings.didUpload(fingerprint: fingerprint) }
                 try await therapyProfileStorage.markProfilesUploaded(storedProfiles)
 
                 BuildDetails.shared.recordUploadedExpireDate(expireDate: expireDate)
