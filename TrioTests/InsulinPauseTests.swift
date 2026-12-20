@@ -945,7 +945,8 @@ struct RemoteAlgorithmSettingsTests {
             defaultProfile: "default", startDate: Date(timeIntervalSince1970: 0), mills: 0, units: "mg/dl",
             enteredBy: "Trio", store: [:], bundleIdentifier: "", deviceToken: "", isAPNSProduction: false,
             overridePresets: nil, teamID: "", expirationDate: nil,
-            trioAlgorithmSettings: values, trioAlgorithmFingerprint: R.fingerprint(values)
+            trioAlgorithmSettings: values, trioAlgorithmFingerprint: R.fingerprint(values),
+            remoteCommands: nil
         )
         let data = try JSONEncoder().encode(store)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -1089,7 +1090,8 @@ struct RemoteTherapyScheduleTests {
             defaultProfile: "default", startDate: Date(timeIntervalSince1970: 0), mills: 0, units: "mg/dl",
             enteredBy: "Trio", store: [:], bundleIdentifier: "", deviceToken: "", isAPNSProduction: false,
             overridePresets: nil, teamID: "", expirationDate: nil,
-            trioTherapySchedules: schedules, trioTherapyFingerprints: ["isf": "x"]
+            trioTherapySchedules: schedules, trioTherapyFingerprints: ["isf": "x"],
+            remoteCommands: nil
         )
         let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(store)) as? [String: Any])
         let therapy = try #require(json["trioTherapySchedules"] as? [String: [[String: Any]]])
