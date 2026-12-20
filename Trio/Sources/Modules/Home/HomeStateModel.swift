@@ -113,6 +113,13 @@ extension Home {
         var selectedTab: Int = 0
         var waitForSuggestion: Bool = false
         var glucoseFromPersistence: [GlucoseStored] = []
+        /// Fork feature (libre-1min-display): Libre 3 minute readings for the
+        /// chart only, from a separate store; never used for calculations.
+        var minuteGlucose: [BloodGlucose] = []
+        /// Fork feature (libre-1min-display): minute readings of the last
+        /// 15 minutes and the bubble mode, for the glucose bubble only.
+        var minuteGlucoseRecent: [BloodGlucose] = []
+        var minuteBubbleMode: MinuteBubbleMode = .off
         var latestTwoGlucoseValues: [GlucoseStored] = []
         var carbsFromPersistence: [CarbEntryStored] = []
         var fpusFromPersistence: [CarbEntryStored] = []
@@ -645,6 +652,20 @@ extension Home {
             fetchGlucoseManager.cgmDisplayState
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] state in self?.cgmDisplayState = state }
+                .store(in: &lifetime)
+
+            // Fork feature (libre-1min-display): minute readings for the chart.
+            MinuteGlucoseStore.shared.$chartReadings
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] readings in self?.minuteGlucose = readings }
+                .store(in: &lifetime)
+            MinuteGlucoseStore.shared.$recentReadings
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] readings in self?.minuteGlucoseRecent = readings }
+                .store(in: &lifetime)
+            MinuteGlucoseStore.shared.$bubbleMode
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] mode in self?.minuteBubbleMode = mode }
                 .store(in: &lifetime)
             fetchGlucoseManager.cgmProgressHighlight
                 .receive(on: DispatchQueue.main)

@@ -1089,6 +1089,42 @@
         }
       }
     },
+    "1-min" : {
+      "comment" : "Small label above the glucose value when it is a Libre 3 minute reading"
+    },
+    "1-Minute Readings (Libre 3)" : {
+      "comment" : "Nightscout settings: screen for the Libre 3 minute readings"
+    },
+    "5-minute value only" : {
+      "comment" : "Glucose bubble option: show only Trio's 5-minute value"
+    },
+    "Display only: the algorithm, bolus calculator and alarms keep using the 5-minute readings." : {
+      "comment" : "Footer of the minute reading display options"
+    },
+    "Glucose bubble" : {
+      "comment" : "Picker label: what the glucose bubble on the home screen shows"
+    },
+    "Last upload" : {
+      "comment" : "Status row: time of the last upload of minute readings"
+    },
+    "Minute reading as main value" : {
+      "comment" : "Glucose bubble option: newest minute reading as the big number"
+    },
+    "Minute value with 5-min footnote" : {
+      "comment" : "Glucose bubble option: newest minute reading big, 5-minute value below"
+    },
+    "Show minute readings in chart" : {
+      "comment" : "Toggle: Libre 3 minute readings as small dots in the main chart"
+    },
+    "Upload minute readings" : {
+      "comment" : "Toggle: upload Libre 3 minute readings to Nightscout"
+    },
+    "Uploads the Libre 3 minute readings that Trio does not upload itself, marked as 1-minute readings. Follower apps made for 5-minute data then show smaller deltas, and their fast-drop alarms may not fire." : {
+      "comment" : "Footer of the minute reading upload switch"
+    },
+    "Waiting to upload" : {
+      "comment" : "Status row: number of minute readings not uploaded yet"
+    },
     " " : {
       "localizations" : {
         "bg" : {

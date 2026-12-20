@@ -288,7 +288,8 @@ final class BaseFetchGlucoseManager: FetchGlucoseManager, Injectable {
                 glucoseSource = PluginSource(
                     glucoseStorage: glucoseStorage,
                     glucoseManager: self,
-                    deviceLogStore: deviceLogStore
+                    deviceLogStore: deviceLogStore,
+                    nightscoutManager: nightscoutManager
                 )
             }
         }

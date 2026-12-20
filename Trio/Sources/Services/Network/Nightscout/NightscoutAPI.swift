@@ -93,7 +93,8 @@ extension NightscoutAPI {
         do {
             let (data, _) = try await URLSession.shared.data(for: request)
             let glucose = try JSONCoding.decoder.decode([BloodGlucose].self, from: data)
-            return glucose.map {
+            // Libre 3 minute readings in Nightscout are for followers only; Trio never takes them back in.
+            return glucose.filter { !MinuteGlucoseExport.isMinuteReading($0) }.map {
                 var reading = $0
                 reading.glucose = $0.sgv ?? $0.mbg
                 return reading

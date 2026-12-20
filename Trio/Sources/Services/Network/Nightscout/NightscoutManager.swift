@@ -23,7 +23,14 @@ protocol NightscoutManager: GlucoseSource {
     /// Uploads the profile switches and the profile document that have not reached Nightscout yet.
     func uploadTherapyProfiles() async
     func importSettings() async -> FetchedNightscoutProfileStore?
+    /// Uploads Libre 3 minute readings with the same connection and settings as Trio's own glucose upload.
+    /// - Returns: false when Nightscout or the glucose upload is switched off, so nothing was sent.
+    func uploadMinuteGlucose(_ glucose: [BloodGlucose]) async throws -> Bool
     var cgmURL: URL? { get }
+}
+
+extension NightscoutManager {
+    func uploadMinuteGlucose(_: [BloodGlucose]) async throws -> Bool { false }
 }
 
 final class BaseNightscoutManager: NightscoutManager, Injectable {
@@ -976,6 +983,14 @@ final class BaseNightscoutManager: NightscoutManager, Injectable {
         } catch {
             warning(.nightscout, "Upload of \(glucose.count) glucose values failed", error: error)
         }
+    }
+
+    func uploadMinuteGlucose(_ glucose: [BloodGlucose]) async throws -> Bool {
+        guard let nightscout = nightscoutAPI, isUploadEnabled, isUploadGlucoseEnabled else { return false }
+        for chunk in glucose.chunks(ofCount: 100) {
+            try await nightscout.uploadGlucose(Array(chunk))
+        }
+        return true
     }
 
     private func readingsNightscoutLacks(_ glucose: [BloodGlucose], nightscout: NightscoutAPI) async throws -> [BloodGlucose] {

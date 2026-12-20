@@ -7,6 +7,8 @@ extension NightscoutConfig {
         let resolver: Resolver
         let displayClose: Bool
         @StateObject var state = StateModel()
+        /// Fork feature: shows the 1-minute readings settings only with a Libre 3 / 3+.
+        @ObservedObject private var minuteExporter = MinuteGlucoseExporter.shared
         @State var hintDetent = PresentationDetent.large
         @State private var hintPayload: HintPayload?
         @State private var decimalPlaceholder: Decimal = 0.0
@@ -59,6 +61,11 @@ extension NightscoutConfig {
                             })
                             NavigationLink("Upload", destination: NightscoutUploadView(state: state))
                             NavigationLink("Fetch", destination: NightscoutFetchView(state: state))
+                            // Fork feature: Libre 3 minute readings (upload + display), only with a CGM
+                            // that delivers minute readings.
+                            if minuteExporter.isMinuteCGMActive {
+                                NavigationLink("1-Minute Readings (Libre 3)", destination: MinuteExportView())
+                            }
                         }
                     ).listRowBackground(Color.chart)
 

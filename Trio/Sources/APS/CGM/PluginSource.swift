@@ -15,20 +15,32 @@ final class PluginSource: GlucoseSource {
     private let processQueue = DispatchQueue(label: "CGMPluginSource.processQueue")
     private let glucoseStorage: GlucoseStorage!
     private let deviceLogStore: DeviceLogStore
+    /// Fork feature: uploads the Libre 3 minute readings (see `MinuteGlucoseExporter`).
+    private let nightscoutManager: NightscoutManager
     var glucoseManager: FetchGlucoseManager?
 
     let cgmDisplayState = CurrentValueSubject<CgmDisplayState?, Never>(nil)
     let cgmProgressHighlight = CurrentValueSubject<DeviceLifecycleProgress?, Never>(nil)
 
     var cgmManager: CGMManagerUI? {
-        didSet { publishCGMStatus() }
+        didSet {
+            publishCGMStatus()
+            // Fork feature: Libre 3 minute readings (upload + display).
+            MinuteGlucoseExporter.shared.attach(to: cgmManager, nightscoutManager: nightscoutManager)
+        }
     }
 
     var cgmHasValidSensorSession: Bool = false
 
-    init(glucoseStorage: GlucoseStorage, glucoseManager: FetchGlucoseManager, deviceLogStore: DeviceLogStore) {
+    init(
+        glucoseStorage: GlucoseStorage,
+        glucoseManager: FetchGlucoseManager,
+        deviceLogStore: DeviceLogStore,
+        nightscoutManager: NightscoutManager
+    ) {
         self.glucoseStorage = glucoseStorage
         self.deviceLogStore = deviceLogStore
+        self.nightscoutManager = nightscoutManager
         self.glucoseManager = glucoseManager
 
         cgmManager = glucoseManager.cgmManager
@@ -36,6 +48,8 @@ final class PluginSource: GlucoseSource {
         cgmManager?.cgmManagerDelegate = self
         // didSet doesn't fire from the defining class's own init.
         publishCGMStatus()
+        // Fork feature: Libre 3 minute readings (upload + display).
+        MinuteGlucoseExporter.shared.attach(to: cgmManager, nightscoutManager: nightscoutManager)
     }
 
     /// Republishes the manager's lifecycle/highlight to the subjects.
