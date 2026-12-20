@@ -344,7 +344,7 @@ extension TrioRemoteControl {
         settings.preferences = RemoteAlgorithmSettings.applying(changes, to: settings.preferences)
 
         let summary = RemoteAlgorithmSettings.summary(changes)
-        debug(.remoteControl, "Algorithm settings changed from LoopFollow: \(summary)")
+        debug(.remote, "Algorithm settings changed from LoopFollow: \(summary)")
         notifyAlgorithmChangeOnPhone(summary)
         Task.detached(priority: .low) { [nightscoutManager] in
             try? await nightscoutManager?.uploadProfiles()
