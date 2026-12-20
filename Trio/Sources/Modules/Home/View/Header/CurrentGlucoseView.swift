@@ -171,13 +171,12 @@ struct CurrentGlucoseView: View {
     /// 5 minutes of minute readings, so it keeps the usual 5-minute meaning.
     private func minuteDelta(_ info: MinuteBubbleInfo) -> String {
         guard let change = info.fiveMinuteDelta else { return "--" }
-        let value = units == .mmolL ? Decimal(change).asMmolL : Decimal(change)
-        return deltaFormatter.string(from: value as NSNumber) ?? "--"
+        return Decimal(change).formattedDelta(for: units)
     }
 
     private func minuteValueString(_ mgdl: Int) -> String {
         if mgdl >= 400 { return "HIGH" }
-        return units == .mgdL ? Decimal(mgdl).description : Decimal(mgdl).formattedAsMmolL
+        return Decimal(mgdl).formatted(for: units)
     }
 
     private var delta: String {
@@ -243,7 +242,7 @@ struct CurrentGlucoseView: View {
                 ]
                 let change = minuteDelta(info)
                 if change != "--" { parts.append(String(localized: "change over 5 minutes") + " \(change)") }
-                parts.append(TimeAgoFormatter.minutesAgoAccessible(from: info.date))
+                parts.append(info.date.formattedSpokenTimeAgo())
                 return parts.joined(separator: ", ")
             }
         }
@@ -288,7 +287,7 @@ struct CurrentGlucoseView: View {
         }
         HStack {
             Group {
-                Text(TimeAgoFormatter.minutesAgo(from: info.date))
+                Text(info.date.formattedTimeAgo())
                 Text(minuteDelta(info))
             }
             .font(.callout).fontWeight(.bold)
@@ -333,9 +332,7 @@ struct CurrentGlucoseView: View {
     /// Signed change in display units, "±0" when equal.
     private func signedChange(_ change: Int) -> String {
         guard change != 0 else { return "±0" }
-        let converted = units == .mmolL ? Decimal(change).asMmolL : Decimal(change)
-        return (deltaFormatter.string(from: converted as NSNumber) ?? "\(change)")
-            .trimmingCharacters(in: .whitespaces)
+        return Decimal(change).formattedDelta(for: units)
     }
 
     /// "#3 (+2)": reading number and change from the previous minute reading.
