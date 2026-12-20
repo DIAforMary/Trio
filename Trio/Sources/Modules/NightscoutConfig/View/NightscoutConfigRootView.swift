@@ -59,6 +59,8 @@ extension NightscoutConfig {
                             })
                             NavigationLink("Upload", destination: NightscoutUploadView(state: state))
                             NavigationLink("Fetch", destination: NightscoutFetchView(state: state))
+                            // Fork feature: Libre 3 minute readings (upload + display).
+                            NavigationLink("1-Minute Readings (Libre 3)", destination: MinuteExportView())
                         }
                     ).listRowBackground(Color.chart)
 

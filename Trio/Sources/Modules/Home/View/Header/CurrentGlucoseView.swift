@@ -22,6 +22,15 @@ struct CurrentGlucoseView: View {
     /// Wall-clock end of the warmup window. Drives the warmup countdown tag.
     var cgmWarmupEndsAt: Date?
 
+    /// Fork feature (DIAforMary/Trio, branch libre-1min-display): Libre 3
+    /// minute readings of the last 15 minutes (oldest first) and how the
+    /// bubble shows them. DISPLAY ONLY: nothing here is stored, uploaded or
+    /// passed on; `glucose` (5-minute values from GlucoseStored) stays the
+    /// source for the arrow, freshness, staleness and everything outside
+    /// this view. With mode `.off` the bubble is exactly original Trio.
+    var minuteReadings: [MinuteGlucoseReading] = []
+    var minuteBubbleMode: MinuteBubbleMode = .off
+
     @State private var rotationDegrees: Double = 0.0
     @State private var angularGradient = AngularGradient(colors: [
         Color(red: 0.7215686275, green: 0.3411764706, blue: 1),
@@ -145,6 +154,31 @@ struct CurrentGlucoseView: View {
         .accessibilityLabel(Text(bobbleAccessibilityLabel))
     }
 
+    /// Newest fresh minute reading for the bubble, or `nil` (then the bubble
+    /// shows plain 5-minute data). Only while the 5-minute reading itself is
+    /// fresh, so all staleness handling stays with the 5-minute data.
+    private var minuteInfo: MinuteBubbleInfo? {
+        guard minuteBubbleMode != .off, isReadingFresh else { return nil }
+        return MinuteBubbleInfo.make(readings: minuteReadings, lastFiveMinuteDate: glucose.last?.date, now: Date())
+    }
+
+    /// `true` when the big number shows the minute reading.
+    private var showsMinuteAsMainValue: Bool {
+        minuteBubbleMode == .mainValue && minuteInfo != nil
+    }
+
+    /// Delta for the minute reading as main value: change over the last
+    /// 5 minutes of minute readings, so it keeps the usual 5-minute meaning.
+    private func minuteDelta(_ info: MinuteBubbleInfo) -> String {
+        guard let change = info.fiveMinuteDelta else { return "--" }
+        return Decimal(change).formattedDelta(for: units)
+    }
+
+    private func minuteValueString(_ mgdl: Int) -> String {
+        if mgdl >= 400 { return "HIGH" }
+        return Decimal(mgdl).formatted(for: units)
+    }
+
     private var delta: String {
         guard glucose.count >= 2 else {
             return "--"
@@ -197,6 +231,21 @@ struct CurrentGlucoseView: View {
         guard let glucoseValue = glucose.last?.glucose, let date = glucose.last?.date, isReadingFresh else {
             return String(localized: "Glucose unavailable", comment: "Accessibility: no fresh glucose")
         }
+        // Fork feature (libre-1min-display)
+        if let info = minuteInfo {
+            if minuteBubbleMode == .minuteWithFootnote {
+                return minuteFootnoteAccessibilityText(info)
+            }
+            if minuteBubbleMode == .mainValue {
+                var parts = [
+                    String(localized: "Glucose, 1-minute reading") + " \(minuteValueString(info.mgdl)) \(units.rawValue)"
+                ]
+                let change = minuteDelta(info)
+                if change != "--" { parts.append(String(localized: "change over 5 minutes") + " \(change)") }
+                parts.append(info.date.formattedSpokenTimeAgo())
+                return parts.joined(separator: ", ")
+            }
+        }
         let valueString = glucoseValue == 400
             ? String(localized: "high", comment: "Accessibility: glucose is at the top of the scale")
             : Decimal(glucoseValue).formatted(for: units)
@@ -216,6 +265,106 @@ struct CurrentGlucoseView: View {
     }
 
     @ViewBuilder private func bobbleContent() -> some View {
+        if minuteBubbleMode == .minuteWithFootnote, let info = minuteInfo {
+            minuteFootnoteContent(info)
+        } else if showsMinuteAsMainValue, let info = minuteInfo {
+            minuteMainValueContent(info)
+        } else {
+            fiveMinuteContent()
+        }
+    }
+
+    /// Fork feature (libre-1min-display): big number = newest minute reading,
+    /// delta = change over 5 minutes, small "1-min" marker.
+    @ViewBuilder private func minuteMainValueContent(_ info: MinuteBubbleInfo) -> some View {
+        Text("1-min")
+            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .foregroundStyle(.secondary)
+        HStack {
+            Text(minuteValueString(info.mgdl))
+                .font(.system(size: 40, weight: .bold, design: .rounded))
+                .foregroundStyle(glucoseColor(for: Int16(clamping: info.mgdl)))
+        }
+        HStack {
+            Group {
+                Text(info.date.formattedTimeAgo())
+                Text(minuteDelta(info))
+            }
+            .font(.callout).fontWeight(.bold)
+            .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.9) : Color.secondary)
+        }
+        .frame(alignment: .top)
+    }
+
+    /// Fork feature (libre-1min-display), mode "Minute value with 5-min footnote":
+    ///
+    ///        118        ← newest minute reading (big)
+    ///      #3 (+2)      ← reading number in the 5-minute cycle, change from the previous minute reading
+    ///   5-min 112 (+6)  ← last 5-minute value, total change since it
+    @ViewBuilder private func minuteFootnoteContent(_ info: MinuteBubbleInfo) -> some View {
+        Text(minuteValueString(info.mgdl))
+            .font(.system(size: 40, weight: .bold, design: .rounded))
+            .foregroundStyle(glucoseColor(for: Int16(clamping: info.mgdl)))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+
+        VStack(spacing: 0) {
+            Text(minuteNumberLine(info))
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.9) : Color.secondary)
+            if let footnote = fiveMinuteFootnote(info) {
+                Text(footnote)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+
+    /// Position of the reading in the 5-minute cycle: #1 … #4 for the minute
+    /// readings after a 5-minute reading, #5 for the 5-minute reading itself.
+    private func minuteNumber(_ info: MinuteBubbleInfo) -> Int? {
+        guard let minutes = info.minutesAfterFiveMinuteReading else { return nil }
+        return minutes <= 0 ? 5 : minutes
+    }
+
+    /// Signed change in display units, "±0" when equal.
+    private func signedChange(_ change: Int) -> String {
+        guard change != 0 else { return "±0" }
+        return Decimal(change).formattedDelta(for: units)
+    }
+
+    /// "#3 (+2)": reading number and change from the previous minute reading.
+    private func minuteNumberLine(_ info: MinuteBubbleInfo) -> String {
+        let change = info.oneMinuteDelta.map { signedChange($0) } ?? "--"
+        guard let number = minuteNumber(info) else { return "(\(change))" }
+        return "#\(number) (\(change))"
+    }
+
+    /// "5-min 112 (+6)": last 5-minute value and the total change from it to
+    /// the newest minute reading. `nil` without a 5-minute value.
+    private func fiveMinuteFootnote(_ info: MinuteBubbleInfo) -> String? {
+        guard let fiveMinuteValue = glucose.last?.glucose else { return nil }
+        let total = info.mgdl - Int(fiveMinuteValue)
+        return "5-min \(minuteValueString(Int(fiveMinuteValue))) (\(signedChange(total)))"
+    }
+
+    private func minuteFootnoteAccessibilityText(_ info: MinuteBubbleInfo) -> String {
+        var parts = [String(localized: "Glucose, 1-minute reading") + " \(minuteValueString(info.mgdl)) \(units.rawValue)"]
+        if let number = minuteNumber(info) {
+            parts.append(String(localized: "reading") + " \(number) " + String(localized: "of 5"))
+        }
+        if let change = info.oneMinuteDelta {
+            parts.append(String(localized: "change from previous minute") + " \(signedChange(change))")
+        }
+        if let footnote = fiveMinuteFootnote(info) {
+            parts.append(footnote)
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    @ViewBuilder private func fiveMinuteContent() -> some View {
         HStack {
             if let glucoseValue = glucose.last?.glucose, isReadingFresh {
                 let displayGlucose = Decimal(glucoseValue).formatted(for: units)

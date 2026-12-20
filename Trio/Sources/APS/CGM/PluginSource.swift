@@ -21,7 +21,11 @@ final class PluginSource: GlucoseSource {
     let cgmProgressHighlight = CurrentValueSubject<DeviceLifecycleProgress?, Never>(nil)
 
     var cgmManager: CGMManagerUI? {
-        didSet { publishCGMStatus() }
+        didSet {
+            publishCGMStatus()
+            // Fork feature: Libre 3 minute readings (upload + display).
+            MinuteGlucoseExporter.shared.attach(to: cgmManager)
+        }
     }
 
     var cgmHasValidSensorSession: Bool = false
@@ -36,6 +40,8 @@ final class PluginSource: GlucoseSource {
         cgmManager?.cgmManagerDelegate = self
         // didSet doesn't fire from the defining class's own init.
         publishCGMStatus()
+        // Fork feature: Libre 3 minute readings (upload + display).
+        MinuteGlucoseExporter.shared.attach(to: cgmManager)
     }
 
     /// Republishes the manager's lifecycle/highlight to the subjects.
