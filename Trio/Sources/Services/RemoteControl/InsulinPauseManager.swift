@@ -521,7 +521,8 @@ import UserNotifications
         switch state {
         case .suspended: return true
         case .suspending,
-             .resuming: return nil
+             .resuming,
+             .pumpInoperable: return nil
         case .active,
              .initiatingTempBasal,
              .tempBasal,
