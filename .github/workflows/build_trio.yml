@@ -153,7 +153,8 @@ jobs:
       - name: Sync upstream changes
         if: | # do not run the upstream sync action on the upstream repository
           steps.workflow-permission.outputs.has_permission == 'true' &&
-          vars.SCHEDULED_SYNC != 'false' && github.repository_owner != 'nightscout'
+          vars.SCHEDULED_SYNC != 'false' && github.repository_owner != 'nightscout' &&
+          env.TARGET_BRANCH != 'libre-1min-display'
         id: sync
         uses: aormsby/Fork-Sync-With-Upstream-action@v3.4.2
         with:
@@ -162,6 +163,23 @@ jobs:
           target_repo_token: ${{ secrets.GH_PAT }}
           upstream_sync_branch: ${{ env.UPSTREAM_BRANCH }}
           upstream_sync_repo: ${{ env.UPSTREAM_REPO }}
+
+      # Fork (libre-1min-display): the test branch is kept linear – original
+      # updates come in by rebasing the fork commits onto the original main
+      # (see docs/FORK-libre-1min.md, "Rebase workflow"), never by an automatic
+      # merge here. This only reports how far the original main is ahead.
+      - name: Test branch – original commits waiting for a rebase
+        if: env.TARGET_BRANCH == 'libre-1min-display'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head="${UPSTREAM_REPO%%/*}:${UPSTREAM_REPO##*/}:${UPSTREAM_BRANCH}"
+          ahead=$(gh api "repos/${{ github.repository }}/compare/libre-1min-display...${head}" -q .ahead_by 2>/dev/null || echo "?")
+          echo "Original ${UPSTREAM_REPO} ${UPSTREAM_BRANCH} is ${ahead} commit(s) ahead of libre-1min-display (not merged automatically)."
+          if [ "$ahead" != "0" ]; then
+            echo "### Test branch: ${ahead} new original commit(s) not included" >> "$GITHUB_STEP_SUMMARY"
+            echo "The test branch is updated by rebasing it onto ${UPSTREAM_REPO} ${UPSTREAM_BRANCH} (Rebase workflow in docs/FORK-libre-1min.md). This build uses the test branch as it is." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # Display a sample message based on the sync output var 'has_new_commits'
       - name: New commits found
