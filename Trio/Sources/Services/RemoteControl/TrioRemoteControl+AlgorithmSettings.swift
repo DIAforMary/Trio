@@ -375,8 +375,8 @@ extension TrioRemoteControl {
             return
         }
         let limits = DeliveryLimits(
-            maximumBasalRate: HKQuantity(unit: .internationalUnitsPerHour, doubleValue: Double(current.maxBasal)),
-            maximumBolus: HKQuantity(unit: .internationalUnit(), doubleValue: Double(current.maxBolus))
+            maximumBasalRate: LoopQuantity(unit: .internationalUnitsPerHour, doubleValue: Double(current.maxBasal)),
+            maximumBolus: LoopQuantity(unit: .internationalUnit, doubleValue: Double(current.maxBolus))
         )
         let actual: DeliveryLimits = try await withCheckedThrowingContinuation { continuation in
             pump.syncDeliveryLimits(limits: limits) { result in
@@ -388,7 +388,7 @@ extension TrioRemoteControl {
         }
         save(PumpSettings(
             insulinActionCurve: dia,
-            maxBolus: Decimal(actual.maximumBolus?.doubleValue(for: .internationalUnit()) ?? Double(current.maxBolus)),
+            maxBolus: Decimal(actual.maximumBolus?.doubleValue(for: .internationalUnit) ?? Double(current.maxBolus)),
             maxBasal: Decimal(actual.maximumBasalRate?.doubleValue(for: .internationalUnitsPerHour) ?? Double(current.maxBasal))
         ))
     }
