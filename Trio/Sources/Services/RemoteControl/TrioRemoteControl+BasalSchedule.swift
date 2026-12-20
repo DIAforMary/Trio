@@ -237,21 +237,28 @@ extension TrioRemoteControl {
             return
         }
 
+        // Through Trio's profile manager (Trio 1.1.0): the active profile keeps the
+        // same values as the live settings, so a profile switch does not undo this.
         do {
-            try await syncBasalSchedule(profile, pump: pump)
+            try await saveLiveTherapySettings(writesBasalSchedule: true) { [self] in
+                try await syncBasalSchedule(profile, pump: pump)
+                storage.save(profile, as: OpenAPS.Settings.basalProfile)
+            }
+        } catch let profileError as TherapyProfileError {
+            await logError("Command rejected: \(profileError.localizedDescription)", payload: payload)
+            return
         } catch {
             await logError("Command failed: \(RemoteBasalError.pump(error).localizedDescription).", payload: payload)
             return
         }
 
-        storage.save(profile, as: OpenAPS.Settings.basalProfile)
         if let broadcaster = TrioApp.resolver.resolve(Broadcaster.self) {
             broadcaster.notify(BasalProfileObserver.self, on: .main) {
                 $0.basalProfileDidChange(profile)
             }
         }
         let summary = RemoteBasalSchedule.summary(sent)
-        debug(.remoteControl, "Basal rates changed from LoopFollow: \(summary)")
+        debug(.remote, "Basal rates changed from LoopFollow: \(summary)")
         notifyOnPhone(summary)
         let changeNote = RemoteBasalSchedule.changeNote(sent, source: "LoopFollow")
         Task.detached(priority: .low) { [nightscoutManager] in
@@ -281,6 +288,26 @@ extension TrioRemoteControl {
                 }
             }
         }
+    }
+
+    /// Fork (libre-1min-display): writes the live therapy settings (basal rates,
+    /// ISF, carb ratios, targets) through Trio's therapy profile manager, like
+    /// Trio's own editors, so the active profile is updated with them.
+    func saveLiveTherapySettings(
+        writesBasalSchedule: Bool,
+        write: @escaping @Sendable() async throws -> Void
+    ) async throws {
+        guard let manager = TrioApp.resolver.resolve(TherapyProfileManager.self) else {
+            try await write()
+            return
+        }
+        let active = manager.activeProfile()
+        try await manager.saveLiveSettings(
+            expectedActiveName: active.name,
+            expectedFingerprint: active.fingerprint(units: .mgdL),
+            writesBasalSchedule: writesBasalSchedule,
+            write: write
+        )
     }
 
     private func notifyOnPhone(_ summary: String) {

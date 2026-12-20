@@ -863,3 +863,25 @@ When basal rates are saved in Trio (Settings → Therapy → Basal Rates) or fro
 Background: the pod suspends for a few seconds to take the new rates. Trio uploads the "PumpSuspend" note at once but the "PumpResume" note only after the pod confirmed it. In between, LoopFollow showed a red "Manual insulin suspend" bar. With this note, LoopFollow treats the pump notes around it as a basal change.
 
 Tests: `BasalChangeNoteTests`.
+
+## Update to Trio 1.1.0 (20 Dec 2026)
+
+nightscout/Trio `main` 1.1.0 (1010 commits) merged into the test branch via fork PR. Conflicts were resolved by keeping both sides:
+
+| File | Trio 1.1.0 | Fork, kept |
+|---|---|---|
+| `CommandPayload.swift` | meal edit/delete, profile commands, `command_id`/`meal_id`, `unknown` command type | fork commands and payload fields; they are in `CommandType.supported`, so they are advertised in `remoteCommands` |
+| `TrioRemoteControl.swift` | dispatch of the new commands, replay guard | dispatch of the fork commands |
+| `TrioRemoteControl+Meal.swift` | non-optional fat/protein | `📡 <meal name>` note |
+| `TreatmentsStateModel.swift` | meal-time reminder in the note | meal name (typed or presets) inside that note |
+| `NightscoutStatus.swift` / `NightscoutManager.swift` | `remoteCommands`, profile edit limits, scheduled switches; `markProfilesUploaded` | fork profile fields and `didUpload` |
+| `BasalProfileEditorStateModel.swift` | saving through `TherapyProfileManager.saveLiveSettings` | "Basal rate change" note after a live save |
+| `APSManager.swift` | new bolus logging and `completion` | `manualBolusFinished()` on every end of a manual bolus |
+| `DeviceDataManager.swift` | `pumpStatusStorage`, new logging | pump site change hooks |
+| `build_trio.yml` | new single-runner workflow, **no schedule any more** | `UPSTREAM_BRANCH: main` (test branch syncs from upstream main); the scheduled `fork_tests` job is dropped (Trio no longer builds on a schedule) |
+| `project.pbxproj` | folder-synced groups (`Trio`, `TrioTests`) | taken from 1.1.0; the fork's files are picked up automatically, no entries needed |
+
+Adaptations to 1.1.0:
+- Remote basal rates and ISF / carb ratio / target changes from LoopFollow are written through `TherapyProfileManager.saveLiveSettings` (`TrioRemoteControl.saveLiveTherapySettings`), like Trio's own editors. The active therapy profile keeps the same values, so a profile switch does not undo them.
+- Log categories `.apsManager` → `.loop` and `.remoteControl` → `.remote`.
+- `check_1min_export.yml` runs on Xcode 27 (`xcode-27` runner), like 1.1.0.

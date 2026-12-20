@@ -138,7 +138,7 @@ import UserNotifications
         let old = autoSettings
         autoSettings = clamped
         AutoInsulinPause.saveSettings(clamped)
-        debug(.apsManager, "Automatic insulin suspend settings changed (\(source.rawValue)): \(clamped)")
+        debug(.loop, "Automatic insulin suspend settings changed (\(source.rawValue)): \(clamped)")
         if let note = AutoInsulinPause.settingsNote(old: old, new: clamped, sourceLabel: source.label) {
             await uploadNote(note)
         }
@@ -226,13 +226,13 @@ import UserNotifications
                     at: nil
                 )
             } catch {
-                debug(.apsManager, "Automatic insulin suspend could not start: \(error)")
+                debug(.loop, "Automatic insulin suspend could not start: \(error)")
                 lastDecision = "\(InsulinPause.timeText(reading.date)) · \(reading.mgdl) mg/dL · "
                     + String(localized: "could not start: \(error.localizedDescription)")
             }
         case let .skip(why):
             if reading.mgdl <= effective.thresholdMgdl {
-                debug(.apsManager, "Automatic insulin suspend not started: \(why)")
+                debug(.loop, "Automatic insulin suspend not started: \(why)")
                 lastDecision = "\(InsulinPause.timeText(reading.date)) · \(reading.mgdl) mg/dL · "
                     + String(localized: "not started: \(AutoInsulinPause.text(why, settings: effective))")
             }
@@ -266,7 +266,7 @@ import UserNotifications
             do {
                 try await resumeDelivery(pump)
                 isBusy = false
-                debug(.apsManager, "Automatic insulin suspend ended for a manual bolus of \(amount) U")
+                debug(.loop, "Automatic insulin suspend ended for a manual bolus of \(amount) U")
                 finish(end: .manualBolus)
                 lastDecision = String(localized: "\(InsulinPause.timeText(Date())) · ended for a manual bolus of \(amount) U")
                 Task { @MainActor in
@@ -358,7 +358,7 @@ import UserNotifications
         let newState = InsulinPause.State(startDate: now, endDate: endDate, source: source)
         setState(newState)
         scheduleEndNotification(for: newState)
-        debug(.apsManager, "Insulin suspend started for \(minutes) min (\(source.rawValue))")
+        debug(.loop, "Insulin suspend started for \(minutes) min (\(source.rawValue))")
         await uploadMarker(
             "Insulin suspend started (\(source.label)): \(minutes) min, until \(InsulinPause.timeText(endDate))"
         )
@@ -381,7 +381,7 @@ import UserNotifications
         newState.lastReadingMgdl = mgdl
         setState(newState)
         scheduleNoReadingsNotifications(for: newState)
-        debug(.apsManager, "Automatic insulin suspend started: \(reason)")
+        debug(.loop, "Automatic insulin suspend started: \(reason)")
         await uploadMarker(
             "\(AutoInsulinPause.startNotePrefix): \(reason) – until glucose ≥ \(AutoInsulinPause.resumeMgdl(effective)) mg/dL"
         )
@@ -395,7 +395,7 @@ import UserNotifications
             lastError = nil
         } catch {
             lastError = String(localized: "Pump could not be suspended: \(error.localizedDescription)")
-            debug(.apsManager, "Insulin suspend: suspend failed: \(error)")
+            debug(.loop, "Insulin suspend: suspend failed: \(error)")
             throw error
         }
     }
@@ -420,7 +420,7 @@ import UserNotifications
         case .none:
             break
         case .forget:
-            debug(.apsManager, "Insulin suspend: pump delivers again, suspend cleared")
+            debug(.loop, "Insulin suspend: pump delivers again, suspend cleared")
             let wasAutomatic = state?.isAutomatic == true
             finish(end: .pumpResumedOutside)
             if wasAutomatic {
@@ -463,7 +463,7 @@ import UserNotifications
             reportResumeFailure(error)
             throw error
         }
-        debug(.apsManager, "Insulin suspend: pump resumed (\(reasonText))")
+        debug(.loop, "Insulin suspend: pump resumed (\(reasonText))")
         finish(end: end)
         if automatic { notifyResumed(reasonText) }
         if wasAutomatic {
@@ -490,7 +490,7 @@ import UserNotifications
 
     private func reportResumeFailure(_ error: Error) {
         lastError = String(localized: "Resume failed: \(error.localizedDescription)")
-        debug(.apsManager, "Insulin suspend: resume failed: \(error)")
+        debug(.loop, "Insulin suspend: resume failed: \(error)")
         guard var current = state else { return }
         let now = Date()
         current.failedResumeAttempts += 1
@@ -705,7 +705,7 @@ extension InsulinPauseManager {
         case .none:
             break
         case .start:
-            debug(.apsManager, "Pump site change started (no pod in use)")
+            debug(.loop, "Pump site change started (no pod in use)")
             pumpSiteChangeSince = now
             PumpSiteChange.saveSince(now)
             if let running = state {
@@ -719,7 +719,7 @@ extension InsulinPauseManager {
             }
             await uploadMarker(PumpSiteChange.startNote)
         case let .end(note):
-            debug(.apsManager, "Pump site change ended (\(note))")
+            debug(.loop, "Pump site change ended (\(note))")
             pumpSiteChangeSince = nil
             PumpSiteChange.saveSince(nil)
             await uploadMarker(note)

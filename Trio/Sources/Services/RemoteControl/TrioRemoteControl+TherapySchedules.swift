@@ -257,23 +257,32 @@ extension TrioRemoteControl {
             return
         }
 
+        // Through Trio's profile manager (Trio 1.1.0): the active profile keeps the
+        // same values as the live settings, so a profile switch does not undo this.
         let broadcaster = TrioApp.resolver.resolve(Broadcaster.self)
-        switch kind {
-        case .isf:
-            let profile = RemoteTherapySchedule.sensitivities(values)
-            storage.save(profile, as: OpenAPS.Settings.insulinSensitivities)
-            broadcaster?.notify(InsulinSensitivitiesObserver.self, on: .main) { $0.insulinSensitivitiesDidChange(profile) }
-        case .carbRatio:
-            let profile = RemoteTherapySchedule.carbRatios(values)
-            storage.save(profile, as: OpenAPS.Settings.carbRatios)
-            broadcaster?.notify(CarbRatiosObserver.self, on: .main) { $0.carbRatiosDidChange(profile) }
-        case .target:
-            let profile = RemoteTherapySchedule.targets(values)
-            storage.save(profile, as: OpenAPS.Settings.bgTargets)
-            broadcaster?.notify(BGTargetsObserver.self, on: .main) { $0.bgTargetsDidChange(profile) }
+        do {
+            try await saveLiveTherapySettings(writesBasalSchedule: false) {
+                switch kind {
+                case .isf:
+                    let profile = RemoteTherapySchedule.sensitivities(values)
+                    storage.save(profile, as: OpenAPS.Settings.insulinSensitivities)
+                    broadcaster?.notify(InsulinSensitivitiesObserver.self, on: .main) { $0.insulinSensitivitiesDidChange(profile) }
+                case .carbRatio:
+                    let profile = RemoteTherapySchedule.carbRatios(values)
+                    storage.save(profile, as: OpenAPS.Settings.carbRatios)
+                    broadcaster?.notify(CarbRatiosObserver.self, on: .main) { $0.carbRatiosDidChange(profile) }
+                case .target:
+                    let profile = RemoteTherapySchedule.targets(values)
+                    storage.save(profile, as: OpenAPS.Settings.bgTargets)
+                    broadcaster?.notify(BGTargetsObserver.self, on: .main) { $0.bgTargetsDidChange(profile) }
+                }
+            }
+        } catch {
+            await logError("Command rejected: \(error.localizedDescription)", payload: payload)
+            return
         }
 
-        debug(.remoteControl, "Changed from LoopFollow: \(summary)")
+        debug(.remote, "Changed from LoopFollow: \(summary)")
         let content = UNMutableNotificationContent()
         content.title = String(localized: "\(kind.title) changed from LoopFollow")
         content.body = summary
