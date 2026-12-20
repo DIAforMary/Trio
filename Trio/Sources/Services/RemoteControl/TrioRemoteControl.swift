@@ -155,6 +155,12 @@ class TrioRemoteControl: Injectable {
             await handleStartOverrideCommand(commandPayload)
         case .cancelOverride:
             await handleCancelOverrideCommand(commandPayload)
+        case .insulinPause:
+            await handleInsulinPauseCommand(commandPayload)
+        case .cancelInsulinPause:
+            await handleCancelInsulinPauseCommand(commandPayload)
+        case .setAutoInsulinPause:
+            await handleSetAutoInsulinPauseCommand(commandPayload)
         case .deleteMeal:
             try await handleDeleteMealCommand(commandPayload)
         case .editMeal:
