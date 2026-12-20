@@ -8,7 +8,8 @@ import LoopKitUI
 //
 // Listens to LibreLoop's public `LibreLoopStateObserver` hook, which fires for every
 // reading the sensor delivers (independent of LibreLoop's forwarding throttle):
-// - every live reading goes to `MinuteGlucoseStore` (chart dots, glucose bubble);
+// - every live reading goes to `MinuteGlucoseStore` (chart dots, glucose bubble) and
+//   to the automatic insulin suspend;
 // - when the upload is switched on, the readings LibreLoop did not forward to Trio are
 //   queued and uploaded with Trio's own Nightscout upload (`NightscoutManager`).
 //
@@ -238,6 +239,9 @@ extension MinuteGlucoseExporter: LibreLoopStateObserver {
 
         // Display only, in a separate store (never in Trio's glucose table).
         MinuteGlucoseStore.shared.record(reading)
+
+        // Automatic insulin suspend (off unless switched on): checks this reading.
+        InsulinPauseManager.minuteReading(id: reading.id, date: sample.date, mgdl: Int(sample.valueMgDL))
 
         // Trio uploads the readings LibreLoop forwards to it itself; send only the ones
         // LibreLoop held back. Until LibreLoop has decided (not forwarded and no skip

@@ -20,6 +20,8 @@ struct CommandPayload: Decodable, Sendable {
     var fat: Int?
     var overrideName: String?
     var scheduledTime: TimeInterval?
+    /// Fork (libre-1min-display): on/off for `set_auto_insulin_pause`.
+    var enabled: Bool?
     var commandId: String?
     var mealId: String?
     var profileName: String?
@@ -63,6 +65,7 @@ struct CommandPayload: Decodable, Sendable {
         case protein
         case fat
         case overrideName
+        case enabled
         case commandType = "command_type"
         case bolusAmount = "bolus_amount"
         case scheduledTime = "scheduled_time"
@@ -117,6 +120,13 @@ struct CommandPayload: Decodable, Sendable {
             }
         case .cancelOverride:
             description += "Cancel Override command."
+        case .insulinPause:
+            let durationDesc = duration != nil ? "\(duration!) minutes" : "unknown duration"
+            description += "Insulin Suspend: \(durationDesc)."
+        case .cancelInsulinPause:
+            description += "Cancel Insulin Suspend command."
+        case .setAutoInsulinPause:
+            description += "Automatic Insulin Suspend: \(enabled.map { $0 ? "on" : "off" } ?? "unknown")."
         case .switchProfile:
             description += "Switch Profile command."
         case .saveProfile:
@@ -146,6 +156,10 @@ extension TrioRemoteControl {
         case meal
         case startOverride = "start_override"
         case cancelOverride = "cancel_override"
+        // Fork (libre-1min-display): sent by the LoopFollow test branch
+        case insulinPause = "insulin_pause"
+        case cancelInsulinPause = "cancel_insulin_pause"
+        case setAutoInsulinPause = "set_auto_insulin_pause"
         case deleteMeal = "delete_meal"
         case editMeal = "edit_meal"
         case switchProfile = "switch_profile"
@@ -177,6 +191,12 @@ extension TrioRemoteControl {
                 return "Start Override"
             case .cancelOverride:
                 return "Cancel Override"
+            case .insulinPause:
+                return "Insulin Suspend"
+            case .cancelInsulinPause:
+                return "Cancel Insulin Suspend"
+            case .setAutoInsulinPause:
+                return "Automatic Insulin Suspend"
             case .deleteMeal:
                 return "Delete Meal"
             case .editMeal:

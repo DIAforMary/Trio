@@ -54,7 +54,8 @@ extension Adjustments {
 
                     List {
                         switch state.selectedTab {
-                        case .overrides: overrides()
+                        case .overrides:
+                            overrides()
                         case .tempTargets: tempTargets() }
                     }
                     .scrollContentBackground(.hidden)
