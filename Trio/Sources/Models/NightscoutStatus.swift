@@ -85,6 +85,14 @@ struct NightscoutProfileStore: JSON {
     let overridePresets: [NightscoutPresetOverride]?
     let teamID: String
     let expirationDate: Date?
+    /// Fork (libre-1min-display): current algorithm settings and their
+    /// fingerprint, read by the LoopFollow test branch.
+    var trioAlgorithmSettings: [String: String]? = nil
+    var trioAlgorithmFingerprint: String? = nil
+    /// Fork (libre-1min-display): ISF / carb ratio / target schedules (mg/dL)
+    /// and their fingerprints, read by the LoopFollow test branch.
+    var trioTherapySchedules: [String: [RemoteTherapySchedule.Entry]]? = nil
+    var trioTherapyFingerprints: [String: String]? = nil
     /// Remote command types this build accepts; followers hide unsupported actions.
     let remoteCommands: [String]?
     var profileEditLimits: NightscoutProfileEditLimits? = nil

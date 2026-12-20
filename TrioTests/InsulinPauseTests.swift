@@ -622,3 +622,480 @@ struct AutoInsulinPauseRestartTests {
         #expect(decide(latest: latest, previous: previous, now: now, armed: armed) == .skip(.notRearmed))
     }
 }
+
+/// Fork feature (8 Dec 2026): basal rates changed from LoopFollow with the
+/// remote command `set_basal_schedule`.
+@Suite("RemoteBasalSchedule: basal rates from LoopFollow")
+struct RemoteBasalScheduleTests {
+    private typealias Entry = RemoteBasalSchedule.Entry
+
+    /// Omnipod-like rates as the pump reports them (from Double, so 0.85 is 0.8499…).
+    private let pumpRates: [Decimal] = stride(from: 0.05, through: 30.0, by: 0.05).map { Decimal($0) }
+    private let maxBasal: Decimal = 3
+
+    private let day: [Entry] = [
+        Entry(minutes: 0, milliunits: 850),
+        Entry(minutes: 360, milliunits: 1100),
+        Entry(minutes: 720, milliunits: 900),
+        Entry(minutes: 1320, milliunits: 750)
+    ]
+
+    private func validate(_ entries: [Entry], maxBasal: Decimal? = nil, rates: [Decimal]? = nil)
+        -> Result<[BasalProfileEntry], RemoteBasalSchedule.ValidationError>
+    {
+        RemoteBasalSchedule.validate(entries, supportedRates: rates ?? pumpRates, maxBasal: maxBasal ?? self.maxBasal)
+    }
+
+    // MARK: Valid schedules
+
+    @Test("A normal day is accepted and stored like the basal editor does") func validDay() throws {
+        let profile = try validate(day).get()
+        #expect(profile.count == 4)
+        #expect(profile.map(\.minutes) == [0, 360, 720, 1320])
+        #expect(profile.map(\.start) == ["00:00:00", "06:00:00", "12:00:00", "22:00:00"])
+        #expect(profile.map { RemoteBasalSchedule.milliunits($0.rate) } == [850, 1100, 900, 750])
+    }
+
+    @Test("Stored rates are the pump's own values (as in the editor)") func pumpValuesStored() throws {
+        let profile = try validate([Entry(minutes: 0, milliunits: 850)]).get()
+        #expect(pumpRates.contains(profile[0].rate))
+    }
+
+    @Test("One rate for the whole day, and the maximum of 48 half-hour rates") func edgeCounts() {
+        #expect((try? validate([Entry(minutes: 0, milliunits: 1000)]).get())?.count == 1)
+        let full = (0 ..< 48).map { Entry(minutes: $0 * 30, milliunits: 500 + $0 * 50) }
+        #expect((try? validate(full).get())?.count == 48)
+    }
+
+    @Test("Rate exactly at Max Basal is allowed") func atMaxBasal() {
+        #expect((try? validate([Entry(minutes: 0, milliunits: 3000)]).get()) != nil)
+    }
+
+    // MARK: Rejected schedules
+
+    @Test("Rejected: empty, too many, not starting at 00:00") func structure() {
+        #expect(validate([]) == .failure(.empty))
+        let tooMany = (0 ..< 49).map { Entry(minutes: $0 * 30, milliunits: 500) }
+        #expect(validate(tooMany) == .failure(.tooManyEntries(49)))
+        #expect(validate([Entry(minutes: 30, milliunits: 500)]) == .failure(.firstNotMidnight))
+    }
+
+    @Test("Rejected: times out of order, duplicates, not on the half hour, outside the day") func times() {
+        #expect(validate([Entry(minutes: 0, milliunits: 500), Entry(minutes: 600, milliunits: 600), Entry(minutes: 300, milliunits: 700)])
+            == .failure(.notInOrder))
+        #expect(validate([Entry(minutes: 0, milliunits: 500), Entry(minutes: 0, milliunits: 600)]) == .failure(.notInOrder))
+        #expect(validate([Entry(minutes: 0, milliunits: 500), Entry(minutes: 45, milliunits: 600)]) == .failure(.notOnHalfHour(45)))
+        #expect(validate([Entry(minutes: 0, milliunits: 500), Entry(minutes: 1440, milliunits: 600)]) == .failure(.outOfDay(1440)))
+    }
+
+    @Test("Rejected: 0 U/h (oref refuses it), negative, above Max Basal") func rates() {
+        #expect(validate([Entry(minutes: 0, milliunits: 0)]) == .failure(.zeroOrNegativeRate(0)))
+        #expect(validate([Entry(minutes: 0, milliunits: -100)]) == .failure(.zeroOrNegativeRate(0)))
+        if case .failure(.aboveMaxBasal) = validate([Entry(minutes: 0, milliunits: 3050)]) {} else {
+            Issue.record("3.05 U/h above Max Basal 3 must be rejected")
+        }
+    }
+
+    @Test("Rejected: a rate the pump cannot deliver") func unsupportedRate() {
+        #expect(validate([Entry(minutes: 0, milliunits: 830)]) == .failure(.notSupportedByPump(Decimal(830) / 1000)))
+    }
+
+    @Test("Rejected: no pump connected (no supported rates)") func noPump() {
+        #expect(validate(day, rates: []) == .failure(.noPump))
+    }
+
+    @Test("Every rejection has a readable reason") func errorTexts() {
+        let errors: [RemoteBasalSchedule.ValidationError] = [
+            .empty, .tooManyEntries(49), .firstNotMidnight, .notInOrder, .notOnHalfHour(45), .outOfDay(1440),
+            .zeroOrNegativeRate(0), .aboveMaxBasal(rate: 3.5, maxBasal: 3), .notSupportedByPump(0.83), .noPump
+        ]
+        for error in errors {
+            #expect(!(error.errorDescription ?? "").isEmpty)
+        }
+    }
+
+    // MARK: Fingerprint (must match LoopFollow)
+
+    @Test("Fingerprint: same values as LoopFollow computes (shared test vectors)") func fingerprintVectors() {
+        #expect(RemoteBasalSchedule.fingerprint(day) == "12ecc1efc8022b28")
+        #expect(RemoteBasalSchedule.fingerprint([Entry(minutes: 0, milliunits: 1000)]) == "82224d19399f7eaa")
+        var changed = day
+        changed[1] = Entry(minutes: 360, milliunits: 1150)
+        #expect(RemoteBasalSchedule.fingerprint(changed) == "d3800f95e72c4a69")
+    }
+
+    @Test("Fingerprint: order of sending does not matter, any change does") func fingerprintRules() {
+        #expect(RemoteBasalSchedule.fingerprint(day.reversed()) == RemoteBasalSchedule.fingerprint(day))
+        var changed = day
+        changed[3] = Entry(minutes: 1350, milliunits: 750)
+        #expect(RemoteBasalSchedule.fingerprint(changed) != RemoteBasalSchedule.fingerprint(day))
+    }
+
+    @Test("Fingerprint of Trio's stored profile (rates from Double) equals the one of the sent values")
+    func fingerprintFromStoredProfile() throws {
+        let stored = try validate(day).get() // pump values like 0.8499…
+        #expect(RemoteBasalSchedule.fingerprint(RemoteBasalSchedule.entries(from: stored)) == "12ecc1efc8022b28")
+        let fromDouble = [BasalProfileEntry(start: "00:00:00", minutes: 0, rate: Decimal(0.85))]
+        #expect(RemoteBasalSchedule.entries(from: fromDouble) == [Entry(minutes: 0, milliunits: 850)])
+    }
+
+    // MARK: Totals, texts, switch
+
+    @Test("Units per day and summary") func totals() {
+        // 0.85×6 + 1.10×6 + 0.90×10 + 0.75×2 = 5.1 + 6.6 + 9 + 1.5 = 22.2
+        #expect(RemoteBasalSchedule.totalPerDay(day) == Decimal(string: "22.2"))
+        #expect(RemoteBasalSchedule.summary(day) == "4 rates, 22.20 U/day")
+        #expect(RemoteBasalSchedule.summary([Entry(minutes: 0, milliunits: 1000)]) == "1 rate, 24.00 U/day")
+    }
+
+    @Test("Switch is off by default and can be turned on") func allowSwitch() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RemoteBasalScheduleTests"))
+        defaults.removePersistentDomain(forName: "RemoteBasalScheduleTests")
+        #expect(!RemoteBasalSchedule.isAllowed(defaults))
+        RemoteBasalSchedule.setAllowed(true, defaults)
+        #expect(RemoteBasalSchedule.isAllowed(defaults))
+    }
+
+    @Test("The command decodes from LoopFollow's JSON") func decodesCommand() throws {
+        let json = #"""
+        {"user":"LoopFollow","command_type":"set_basal_schedule","timestamp":1800000000,
+         "basal_schedule":[{"minutes":0,"milliunits":850},{"minutes":360,"milliunits":1100}],
+         "basal_fingerprint":"12ecc1efc8022b28"}
+        """#
+        let payload = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(payload.commandType == .setBasalSchedule)
+        #expect(payload.basalSchedule == [Entry(minutes: 0, milliunits: 850), Entry(minutes: 360, milliunits: 1100)])
+        #expect(payload.basalFingerprint == "12ecc1efc8022b28")
+        #expect(payload.humanReadableDescription().contains("Basal Rates: 2 rates"))
+    }
+}
+
+/// Fork feature (8 Dec 2026): Settings → Algorithm changed from LoopFollow with
+/// the remote command `set_algorithm_settings`.
+@Suite("RemoteAlgorithmSettings: algorithm settings from LoopFollow")
+struct RemoteAlgorithmSettingsTests {
+    private typealias R = RemoteAlgorithmSettings
+    private let pickers = DecimalPickerSettings()
+
+    private func validate(_ values: [String: String]) -> Result<[R.Change], R.ValidationError> {
+        R.validate(values, pickers: pickers)
+    }
+
+    // MARK: Coverage
+
+    @Test("All settings of Settings → Algorithm are covered, each once") func coverage() {
+        let keys = R.all.map(\.key)
+        #expect(keys.count == 39)
+        #expect(Set(keys).count == keys.count)
+        for key in [
+            "autosensMax", "autosensMin", "rewindResetsAutosens",
+            "enableSMBAlways", "enableSMBWithCOB", "enableSMBWithTemptarget", "enableSMBAfterCarbs",
+            "allowSMBWithHighTemptarget", "enableSMB_high_bg", "enableSMB_high_bg_target", "maxSMBBasalMinutes",
+            "maxUAMSMBBasalMinutes", "maxDeltaBGthreshold", "bolusIncrement", "enableUAM",
+            "useNewFormula", "sigmoid", "adjustmentFactor", "adjustmentFactorSigmoid", "weightPercentage", "tddAdjBasal",
+            "highTemptargetRaisesSensitivity", "lowTemptargetLowersSensitivity", "sensitivityRaisesTarget",
+            "resistanceLowersTarget", "halfBasalExerciseTarget",
+            "maxDailySafetyMultiplier", "currentBasalSafetyMultiplier", "useCustomPeakTime", "insulinPeakTime", "dia",
+            "skipNeutralTemps", "unsuspendIfNoTemp", "smbDeliveryRatio", "smbInterval", "min5mCarbimpact",
+            "remainingCarbsFraction", "remainingCarbsCap", "noisyCGMTargetMultiplier"
+        ] {
+            #expect(R.setting(key) != nil, "\(key) missing")
+        }
+    }
+
+    @Test("Settings outside Settings → Algorithm cannot be changed (e.g. Max IOB, Max Bolus)") func notWhitelisted() {
+        #expect(validate(["maxIOB": "10"]) == .failure(.unknownSetting("maxIOB")))
+        #expect(validate(["maxBolus": "10"]) == .failure(.unknownSetting("maxBolus")))
+        #expect(validate(["autosensMax": "1.2", "maxIOB": "10"]) == .failure(.unknownSetting("maxIOB")))
+    }
+
+    // MARK: Validation with Trio's own ranges
+
+    @Test("Valid values within Trio's ranges and steps are accepted") func validValues() throws {
+        let changes = try validate([
+            "autosensMax": "1.3", "enableUAM": "true", "maxSMBBasalMinutes": "45", "dia": "7.5", "smbInterval": "2"
+        ]).get()
+        #expect(changes.count == 5)
+        #expect(changes.contains(.decimal(key: "autosensMax", value: Decimal(string: "1.3")!)))
+        #expect(changes.contains(.bool(key: "enableUAM", value: true)))
+        #expect(changes.contains(.dia(Decimal(string: "7.5")!)))
+    }
+
+    @Test("Range limits: min and max allowed, outside rejected") func ranges() {
+        #expect((try? validate(["autosensMax": "0.5"]).get()) != nil)
+        #expect((try? validate(["autosensMax": "2"]).get()) != nil)
+        if case .failure(.outOfRange) = validate(["autosensMax": "2.05"]) {} else { Issue.record("2.05 must be rejected") }
+        if case .failure(.outOfRange) = validate(["maxSMBBasalMinutes": "10"]) {} else { Issue.record("10 min must be rejected") }
+        if case .failure(.outOfRange) = validate(["dia": "4.5"]) {} else { Issue.record("DIA 4.5 h must be rejected") }
+        if case .failure(.outOfRange) = validate(["halfBasalExerciseTarget": "100"]) {} else { Issue.record("100 must be rejected") }
+    }
+
+    @Test("Values not on Trio's step grid are rejected") func steps() {
+        if case .failure(.notOnStep) = validate(["autosensMax": "1.23"]) {} else { Issue.record("1.23 not in 0.05 steps") }
+        if case .failure(.notOnStep) = validate(["maxSMBBasalMinutes": "47"]) {} else { Issue.record("47 not in 5-min steps") }
+        if case .failure(.notOnStep) = validate(["dia": "7.25"]) {} else { Issue.record("7.25 h not in 0.5 h steps") }
+    }
+
+    @Test("Wrong types are rejected") func types() {
+        #expect(validate(["enableUAM": "yes"]) == .failure(.notABool("enableUAM")))
+        #expect(validate(["autosensMax": "abc"]) == .failure(.notANumber("autosensMax")))
+        #expect(validate([:]) == .failure(.empty))
+    }
+
+    @Test("Every rejection has a readable reason") func errorTexts() {
+        let errors: [R.ValidationError] = [
+            .empty, .unknownSetting("x"), .notABool("x"), .notANumber("x"),
+            .outOfRange(key: "x", value: 3, min: 1, max: 2), .notOnStep(key: "x", value: 1.23, step: 0.05)
+        ]
+        for error in errors {
+            #expect(!(error.errorDescription ?? "").isEmpty)
+        }
+    }
+
+    // MARK: Applying
+
+    @Test("Changes are applied to the preferences; nothing else changes") func applying() throws {
+        let before = Preferences()
+        let changes = try validate(["autosensMax": "1.5", "enableUAM": "false", "maxSMBBasalMinutes": "60"]).get()
+        let after = R.applying(changes, to: before)
+        #expect(after.autosensMax == Decimal(string: "1.5"))
+        #expect(after.enableUAM == false)
+        #expect(after.maxSMBBasalMinutes == 60)
+        var expected = before
+        expected.autosensMax = Decimal(string: "1.5")!
+        expected.enableUAM = false
+        expected.maxSMBBasalMinutes = 60
+        #expect(after == expected)
+    }
+
+    @Test("DIA is not written into the preferences (it goes to the pump settings)") func diaSeparate() throws {
+        let before = Preferences()
+        let after = R.applying(try validate(["dia": "8"]).get(), to: before)
+        #expect(after == before)
+    }
+
+    @Test("Only real changes count") func effectiveChanges() throws {
+        let current = R.currentValues(preferences: Preferences(), dia: 10)
+        let changes = try validate([
+            "autosensMax": current["autosensMax"]!, // unchanged
+            "enableUAM": current["enableUAM"] == "true" ? "false" : "true", // changed
+            "dia": "10" // unchanged
+        ]).get()
+        let effective = R.effectiveChanges(changes, current: current)
+        #expect(effective.map(\.key) == ["enableUAM"])
+    }
+
+    // MARK: Current values and fingerprint
+
+    @Test("Current values cover every setting, as canonical text") func currentValues() {
+        let values = R.currentValues(preferences: Preferences(), dia: Decimal(string: "7.5")!)
+        #expect(values.count == R.all.count)
+        #expect(values["dia"] == "7.5")
+        #expect(["true", "false"].contains(values["enableUAM"]!))
+    }
+
+    @Test("Canonical numbers: no trailing zeros, max. 3 decimals") func canonicalText() {
+        #expect(R.text(Decimal(string: "1.20")!) == "1.2")
+        #expect(R.text(30) == "30")
+        #expect(R.text(Decimal(0.35)) == "0.35") // from Double
+        #expect(R.text(Decimal(string: "0.1234")!) == "0.123")
+    }
+
+    @Test("Fingerprint: stable, order-independent, changes with any value") func fingerprint() {
+        let values = R.currentValues(preferences: Preferences(), dia: 10)
+        let shuffled = Dictionary(uniqueKeysWithValues: values.map { ($0.key, $0.value) }.reversed())
+        #expect(R.fingerprint(values) == R.fingerprint(shuffled))
+        #expect(R.fingerprint(values).count == 16)
+        var changed = values
+        changed["dia"] = "9.5"
+        #expect(R.fingerprint(changed) != R.fingerprint(values))
+        #expect(R.fingerprint(["a": "1", "b": "true"]) == "4d49c0907a6609b3")
+    }
+
+    @Test("Summary for the confirmation") func summary() {
+        let text = R.summary([.decimal(key: "autosensMax", value: 1.3), .bool(key: "enableUAM", value: true), .dia(8)])
+        #expect(text == "autosensMax 1.3, enableUAM on, DIA 8 h")
+    }
+
+    @Test("Switch is off by default") func allowSwitch() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RemoteAlgorithmSettingsTests"))
+        defaults.removePersistentDomain(forName: "RemoteAlgorithmSettingsTests")
+        #expect(!R.isAllowed(defaults))
+        R.setAllowed(true, defaults)
+        #expect(R.isAllowed(defaults))
+    }
+
+    @Test("The command decodes from LoopFollow's JSON") func decodesCommand() throws {
+        let json = #"""
+        {"user":"LoopFollow","command_type":"set_algorithm_settings","timestamp":1800000000,
+         "algorithm_settings":{"autosensMax":"1.3","enableUAM":"true"},
+         "algorithm_fingerprint":"0123456789abcdef"}
+        """#
+        let payload = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(payload.commandType == .setAlgorithmSettings)
+        #expect(payload.algorithmSettings == ["autosensMax": "1.3", "enableUAM": "true"])
+        #expect(payload.algorithmFingerprint == "0123456789abcdef")
+        #expect(payload.humanReadableDescription().contains("Algorithm Settings: autosensMax, enableUAM"))
+    }
+
+    @Test("The Nightscout profile carries values and fingerprint") func profileFields() throws {
+        let values = ["autosensMax": "1.2"]
+        let store = NightscoutProfileStore(
+            defaultProfile: "default", startDate: Date(timeIntervalSince1970: 0), mills: 0, units: "mg/dl",
+            enteredBy: "Trio", store: [:], bundleIdentifier: "", deviceToken: "", isAPNSProduction: false,
+            overridePresets: nil, teamID: "", expirationDate: nil,
+            trioAlgorithmSettings: values, trioAlgorithmFingerprint: R.fingerprint(values),
+            remoteCommands: nil
+        )
+        let data = try JSONEncoder().encode(store)
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["trioAlgorithmSettings"] as? [String: String] == values)
+        #expect(json["trioAlgorithmFingerprint"] as? String == R.fingerprint(values))
+    }
+}
+
+/// Fork feature (9 Dec 2026): Insulin Sensitivities, Carb Ratios and Glucose
+/// Targets changed from LoopFollow with the remote command `set_therapy_schedule`.
+@Suite("RemoteTherapySchedule: ISF, carb ratios and targets from LoopFollow")
+struct RemoteTherapyScheduleTests {
+    private typealias R = RemoteTherapySchedule
+    private typealias E = RemoteTherapySchedule.Entry
+
+    private func ok(_ entries: [E], _ kind: R.Kind) -> [(minutes: Int, value: Decimal)]? {
+        try? R.validate(entries, kind: kind).get()
+    }
+
+    private func error(_ entries: [E], _ kind: R.Kind) -> R.ValidationError? {
+        if case let .failure(error) = R.validate(entries, kind: kind) { return error }
+        return nil
+    }
+
+    // MARK: Ranges of Trio's editors
+
+    @Test("ISF: 9–540 mg/dL/U in steps of 1") func isfRange() {
+        #expect(ok([E(minutes: 0, value: "50"), E(minutes: 360, value: "45")], .isf)?.count == 2)
+        #expect(ok([E(minutes: 0, value: "9")], .isf) != nil)
+        #expect(ok([E(minutes: 0, value: "540")], .isf) != nil)
+        if case .outOfRange = error([E(minutes: 0, value: "8")], .isf) {} else { Issue.record("8 must be rejected") }
+        if case .outOfRange = error([E(minutes: 0, value: "541")], .isf) {} else { Issue.record("541 must be rejected") }
+        if case .notOnStep = error([E(minutes: 0, value: "50.5")], .isf) {} else { Issue.record("50.5 must be rejected") }
+    }
+
+    @Test("Carb ratio: 1.0–50.0 g/U in steps of 0.1") func carbRatioRange() {
+        #expect(ok([E(minutes: 0, value: "10"), E(minutes: 720, value: "12.5")], .carbRatio)?.count == 2)
+        #expect(ok([E(minutes: 0, value: "1")], .carbRatio) != nil)
+        #expect(ok([E(minutes: 0, value: "50")], .carbRatio) != nil)
+        if case .outOfRange = error([E(minutes: 0, value: "0.9")], .carbRatio) {} else { Issue.record("0.9 must be rejected") }
+        if case .outOfRange = error([E(minutes: 0, value: "50.1")], .carbRatio) {} else { Issue.record("50.1 must be rejected") }
+        if case .notOnStep = error([E(minutes: 0, value: "12.55")], .carbRatio) {} else { Issue.record("12.55 must be rejected") }
+    }
+
+    @Test("Target: 72–180 mg/dL in steps of 1") func targetRange() {
+        #expect(ok([E(minutes: 0, value: "100"), E(minutes: 1320, value: "110")], .target)?.count == 2)
+        if case .outOfRange = error([E(minutes: 0, value: "71")], .target) {} else { Issue.record("71 must be rejected") }
+        if case .outOfRange = error([E(minutes: 0, value: "181")], .target) {} else { Issue.record("181 must be rejected") }
+    }
+
+    @Test("Schedule rules like the editors: 00:00 start, half hours, in order, max. 48") func structure() {
+        #expect(error([], .isf) == .empty)
+        #expect(error([E(minutes: 30, value: "50")], .isf) == .firstNotMidnight)
+        #expect(error([E(minutes: 0, value: "50"), E(minutes: 45, value: "50")], .isf) == .notOnHalfHour(45))
+        #expect(error([E(minutes: 0, value: "50"), E(minutes: 600, value: "50"), E(minutes: 300, value: "50")], .isf) == .notInOrder)
+        #expect(error([E(minutes: 0, value: "50"), E(minutes: 1440, value: "50")], .isf) == .outOfDay(1440))
+        #expect(error([E(minutes: 0, value: "abc")], .isf) == .notANumber(0))
+        #expect(error((0 ..< 49).map { E(minutes: $0 * 30, value: "50") }, .isf) == .tooManyEntries(49))
+        #expect(ok((0 ..< 48).map { E(minutes: $0 * 30, value: "50") }, .isf)?.count == 48)
+    }
+
+    @Test("Every rejection has a readable reason") func errorTexts() {
+        let errors: [R.ValidationError] = [
+            .empty, .tooManyEntries(49), .firstNotMidnight, .notInOrder, .notOnHalfHour(45), .outOfDay(1440),
+            .notANumber(0), .outOfRange(minutes: 0, value: 8, min: 9, max: 540), .notOnStep(minutes: 0, value: 50.5, step: 1)
+        ]
+        for error in errors {
+            #expect(!(error.errorDescription ?? "").isEmpty)
+        }
+    }
+
+    // MARK: Storage format
+
+    @Test("Stored like the editors: mg/dL, offset, start text; target low = high") func storageFormat() throws {
+        let values = try #require(ok([E(minutes: 0, value: "100"), E(minutes: 390, value: "110")], .target))
+        let targets = R.targets(values)
+        #expect(targets.units == .mgdL)
+        #expect(targets.targets.map(\.offset) == [0, 390])
+        #expect(targets.targets.map(\.start) == ["00:00:00", "06:30:00"])
+        #expect(targets.targets.map(\.low) == targets.targets.map(\.high))
+        let isf = R.sensitivities(try #require(ok([E(minutes: 0, value: "50")], .isf)))
+        #expect(isf.units == .mgdL)
+        #expect(isf.sensitivities.first?.sensitivity == 50)
+        let cr = R.carbRatios(try #require(ok([E(minutes: 0, value: "12.5")], .carbRatio)))
+        #expect(cr.schedule.first?.ratio == Decimal(string: "12.5"))
+        #expect(cr.units == .grams)
+    }
+
+    @Test("Round trip: stored schedule → entries gives back the sent values") func roundTrip() throws {
+        let sent = [E(minutes: 0, value: "10"), E(minutes: 360, value: "8.5"), E(minutes: 1260, value: "12")]
+        let stored = R.carbRatios(try #require(ok(sent, .carbRatio)))
+        #expect(R.entries(from: stored) == sent)
+        let isfSent = [E(minutes: 0, value: "50"), E(minutes: 600, value: "45")]
+        #expect(R.entries(from: R.sensitivities(try #require(ok(isfSent, .isf)))) == isfSent)
+    }
+
+    @Test("An old schedule stored in mmol/L is read as mg/dL") func mmolStorage() {
+        let old = InsulinSensitivities(
+            units: .mmolL, userPreferredUnits: .mmolL,
+            sensitivities: [InsulinSensitivityEntry(sensitivity: Decimal(string: "2.8")!, offset: 0, start: "00:00:00")]
+        )
+        #expect(R.entries(from: old) == [E(minutes: 0, value: "50")])
+    }
+
+    // MARK: Fingerprint, switch, command
+
+    @Test("Fingerprint: per schedule kind, order-independent, changes with any value") func fingerprint() {
+        let entries = [E(minutes: 0, value: "50"), E(minutes: 360, value: "45")]
+        #expect(R.fingerprint(entries, kind: .isf) == R.fingerprint(entries.reversed(), kind: .isf))
+        #expect(R.fingerprint(entries, kind: .isf) != R.fingerprint(entries, kind: .target))
+        #expect(R.fingerprint(entries, kind: .isf) != R.fingerprint([E(minutes: 0, value: "51"), E(minutes: 360, value: "45")], kind: .isf))
+        #expect(R.fingerprint(entries, kind: .isf) == "53eba12e5b93a883")
+    }
+
+    @Test("Same switch as the basal rates") func sharedSwitch() throws {
+        let defaults = try #require(UserDefaults(suiteName: "RemoteTherapyScheduleTests"))
+        defaults.removePersistentDomain(forName: "RemoteTherapyScheduleTests")
+        #expect(!R.isAllowed(defaults))
+        RemoteBasalSchedule.setAllowed(true, defaults)
+        #expect(R.isAllowed(defaults))
+    }
+
+    @Test("The command decodes from LoopFollow's JSON") func decodesCommand() throws {
+        let json = #"""
+        {"user":"LoopFollow","command_type":"set_therapy_schedule","timestamp":1800000000,
+         "therapy_schedule_kind":"carbRatio",
+         "therapy_schedule":[{"minutes":0,"value":"10"},{"minutes":720,"value":"12.5"}],
+         "therapy_fingerprint":"0123456789abcdef"}
+        """#
+        let payload = try JSONDecoder().decode(CommandPayload.self, from: Data(json.utf8))
+        #expect(payload.commandType == .setTherapySchedule)
+        #expect(payload.therapyScheduleKind == .carbRatio)
+        #expect(payload.therapySchedule == [E(minutes: 0, value: "10"), E(minutes: 720, value: "12.5")])
+        #expect(payload.therapyFingerprint == "0123456789abcdef")
+        #expect(payload.humanReadableDescription().contains("Carb Ratios: 2 entries"))
+    }
+
+    @Test("The Nightscout profile carries schedules and fingerprints") func profileFields() throws {
+        let schedules = ["isf": [E(minutes: 0, value: "50")]]
+        let store = NightscoutProfileStore(
+            defaultProfile: "default", startDate: Date(timeIntervalSince1970: 0), mills: 0, units: "mg/dl",
+            enteredBy: "Trio", store: [:], bundleIdentifier: "", deviceToken: "", isAPNSProduction: false,
+            overridePresets: nil, teamID: "", expirationDate: nil,
+            trioTherapySchedules: schedules, trioTherapyFingerprints: ["isf": "x"],
+            remoteCommands: nil
+        )
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(store)) as? [String: Any])
+        let therapy = try #require(json["trioTherapySchedules"] as? [String: [[String: Any]]])
+        #expect(therapy["isf"]?.first?["value"] as? String == "50")
+        #expect(therapy["isf"]?.first?["minutes"] as? Int == 0)
+        #expect(json["trioTherapyFingerprints"] as? [String: String] == ["isf": "x"])
+    }
+}
