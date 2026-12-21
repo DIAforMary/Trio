@@ -1,0 +1,93 @@
+name: zz Check upstream PR branch (compile + affected tests)
+# Fork-only helper (DIAforMary/Trio, branch ci/check-upstream-pr), NOT part of the pull request.
+# Compiles the prepared upstream branch for the iOS Simulator and runs all TrioTests.
+# Needs no Apple credentials and uploads nothing to TestFlight.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/check-upstream-pr
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Compile and test
+    runs-on: xcode-27
+    timeout-minutes: 120
+
+    steps:
+      - name: Select Xcode version
+        run: sudo xcode-select -s /Applications/Xcode_27.0.app/Contents/Developer
+
+      - name: Pick a simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          echo "DESTINATION=id=$id" >> "$GITHUB_ENV"
+          echo "Simulator: $id"
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -workspace Trio.xcworkspace \
+            -scheme "Trio Tests" \
+            -onlyUsePackageVersionsFromResolvedFile
+
+      - name: Build for testing
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -workspace Trio.xcworkspace \
+            -scheme "Trio Tests" \
+            -destination "$DESTINATION" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            -disableAutomaticPackageResolution \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            -quiet \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            2>&1 | tee xcodebuild-build.log
+
+      - name: Run the tests the PR touches
+        timeout-minutes: 30
+        id: run_tests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -workspace Trio.xcworkspace \
+            -scheme "Trio Tests" \
+            -destination "$DESTINATION" \
+            -parallel-testing-enabled NO \
+            -only-testing:TrioTests/MinuteGlucoseUploaderTests \
+            -only-testing:TrioTests/ContainerResolutionTests \
+            -only-testing:TrioTests/CarbEntryMutationServiceTests \
+            -only-testing:TrioTests/TrioRemoteControlProfileTests \
+            -only-testing:TrioTests/GlucoseStorageTests \
+            -only-testing:TrioTests/NightscoutProfileImportTests \
+            -only-testing:TrioTests/NightscoutUploadSerializerTests \
+            -only-testing:TrioTests/TherapyProfileNightscoutTests \
+            -only-testing:TrioTests/WatchNightscoutUploadTests \
+            2>&1 | tee xcodebuild-test.log
+
+      - name: Show errors
+        if: failure()
+        run: |
+          for f in xcodebuild-build.log xcodebuild-test.log; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            grep -nE "error:|failed|Failing tests|✘|Issue recorded|BUILD FAILED" "$f" | tail -n 120 || true
+            echo "::endgroup::"
+          done
